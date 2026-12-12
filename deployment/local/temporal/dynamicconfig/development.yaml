@@ -1,0 +1,14 @@
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+
+frontend.enableUpdateWorkflowExecution:
+  - value: true
+
+frontend.enableUpdateWorkflowExecutionAsyncAccepted:
+  - value: true
+
+limit.maxIDLength:
+  - value: 1000
+
+system.enableActivityEagerExecution:
+  - value: true

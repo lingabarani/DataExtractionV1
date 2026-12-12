@@ -1,0 +1,17 @@
+use_default_settings: true
+
+server:
+  secret_key: "dex-local-searxng-dev-secret-key"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json
+
+engines:
+  - name: openstreetmap
+    disabled: true
