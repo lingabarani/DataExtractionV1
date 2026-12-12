@@ -1,0 +1,55 @@
+#!/bin/bash
+# Safe for both sourced and executed invocation in PostgreSQL docker-entrypoint-initdb.d.
+
+APP_USER="${APP_DB_USER:-dex_app}"
+APP_PASS="${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}"
+APP_DB="${POSTGRES_DB:-dataextraction}"
+
+TMP_USER="${TEMPORAL_POSTGRES_USER:-temporal_user}"
+TMP_PASS="${TEMPORAL_POSTGRES_PASSWORD:?TEMPORAL_POSTGRES_PASSWORD is required}"
+TMP_DB="${TEMPORAL_POSTGRES_DB:-temporal}"
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_SUPERUSER:-postgres}" --dbname postgres <<EOSQL
+DO \$\$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_USER}') THEN
+        CREATE ROLE "${APP_USER}" WITH LOGIN PASSWORD '${APP_PASS}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${TMP_USER}') THEN
+        CREATE ROLE "${TMP_USER}" WITH LOGIN PASSWORD '${TMP_PASS}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+    END IF;
+END
+\$\$;
+
+SELECT 'CREATE DATABASE "${APP_DB}" OWNER "${APP_USER}"'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${APP_DB}')\gexec
+
+ALTER DATABASE "${APP_DB}" OWNER TO "${APP_USER}";
+
+SELECT 'CREATE DATABASE "${TMP_DB}" OWNER "${TMP_USER}"'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${TMP_DB}')\gexec
+
+ALTER DATABASE "${TMP_DB}" OWNER TO "${TMP_USER}";
+
+SELECT 'CREATE DATABASE "temporal_visibility" OWNER "${TMP_USER}"'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'temporal_visibility')\gexec
+
+ALTER DATABASE "temporal_visibility" OWNER TO "${TMP_USER}";
+EOSQL
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_SUPERUSER:-postgres}" --dbname "${APP_DB}" <<EOSQL
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+ALTER SCHEMA public OWNER TO "${APP_USER}";
+GRANT ALL PRIVILEGES ON DATABASE "${APP_DB}" TO "${APP_USER}";
+EOSQL
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_SUPERUSER:-postgres}" --dbname "${TMP_DB}" <<EOSQL
+ALTER SCHEMA public OWNER TO "${TMP_USER}";
+GRANT ALL PRIVILEGES ON DATABASE "${TMP_DB}" TO "${TMP_USER}";
+EOSQL
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_SUPERUSER:-postgres}" --dbname "temporal_visibility" <<EOSQL
+ALTER SCHEMA public OWNER TO "${TMP_USER}";
+GRANT ALL PRIVILEGES ON DATABASE "temporal_visibility" TO "${TMP_USER}";
+EOSQL

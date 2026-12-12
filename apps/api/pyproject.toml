@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dataextraction-api"
+version = "0.1.0"
+description = "FastAPI serving and orchestration gateway for DataExtraction B2B Platform"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "../.."]
+asyncio_mode = "auto"
