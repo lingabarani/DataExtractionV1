@@ -91,9 +91,69 @@ class CountryProgressItem(BaseModel):
     states: list[StateProgressItem] = Field(default_factory=list)
 
 
+class SearchCoverageMetrics(BaseModel):
+    total_tasks: int = 0
+    completed_tasks: int = 0
+    zero_result_tasks: int = 0
+    coverage_uncertain_tasks: int = 0
+    max_depth_reached_tasks: int = 0
+    failed_tasks: int = 0
+    blocked_tasks: int = 0
+    pending_tasks: int = 0
+    subdivided_tasks: int = 0
+    pages_fetched: int = 0
+    search_coverage_percent: float = 0.0
+
+
+class ExtractionCompletenessMetrics(BaseModel):
+    total_businesses: int = 0
+    unique_places: int = 0
+    completed_businesses: int = 0
+    partial_businesses: int = 0
+    failed_businesses: int = 0
+    blocked_businesses: int = 0
+    pending_businesses: int = 0
+    avg_completeness_percent: float = 0.0
+    reviews_collected: int = 0
+
+
+class StorageCompletenessMetrics(BaseModel):
+    total_businesses_in_db: int = 0
+    csv_exported_businesses: int = 0
+    csv_pending_businesses: int = 0
+    csv_failed_businesses: int = 0
+    storage_completeness_percent: float = 0.0
+    csv_files: dict[str, dict[str, int]] = Field(default_factory=dict)
+
+
+class QuadtreeDiagnostics(BaseModel):
+    run_id: str
+    root_tasks: int = 0
+    child_tasks: int = 0
+    subdivided_tasks: int = 0
+    coverage_uncertain_tasks: int = 0
+    max_depth_reached_tasks: int = 0
+    blocked_tasks: int = 0
+    search_pages_recorded: int = 0
+    subdivision_reasons: dict[str, int] = Field(default_factory=dict)
+
+
+class CsvReconciliationResponse(BaseModel):
+    run_id: str
+    total_businesses_in_db: int = 0
+    exported_businesses: int = 0
+    pending_businesses: int = 0
+    failed_businesses: int = 0
+    partial_businesses: int = 0
+    files: dict[str, dict[str, int]] = Field(default_factory=dict)
+
+
 class RunProgressResponse(BaseModel):
     run_id: str
     countries: list[CountryProgressItem] = Field(default_factory=list)
+    search_coverage: SearchCoverageMetrics | None = None
+    extraction_completeness: ExtractionCompletenessMetrics | None = None
+    storage_completeness: StorageCompletenessMetrics | None = None
 
 
 class StorageCategoryNode(BaseModel):
@@ -149,6 +209,8 @@ class DiscoveredBusinessItem(BaseModel):
     services: list[str] = Field(default_factory=list)
     detail_extraction_status: str = "pending"
     completeness_percent: float = 0.0
+    csv_export_status: str = "pending"
+    csv_exported_sections: list[str] = Field(default_factory=list)
     reviews_collected: int = 0
     services_collected: int = 0
     photos_indexed: int = 0
@@ -165,6 +227,7 @@ class DeepExtractionCounters(BaseModel):
     photos_indexed: int = 0
     failed_extraction_tasks: int = 0
     blocked_requests: int = 0
+    csv_exports_completed: int = 0
 
 
 class StorageHierarchyResponse(BaseModel):
@@ -242,6 +305,7 @@ class SectionCheckpointItem(BaseModel):
     retry_count: int
     last_error: str | None = None
     last_collected_at: datetime | None = None
+    partial_reason: str | None = None
 
 
 class FieldProvenanceItem(BaseModel):
@@ -313,6 +377,8 @@ class BusinessFullProfileResponse(BaseModel):
     related_businesses: list[dict[str, Any]] = Field(default_factory=list)
     detail_extraction_status: str = "pending"
     completeness_percent: float = 0.0
+    csv_export_status: str = "pending"
+    csv_exported_sections: list[str] = Field(default_factory=list)
     section_statuses: dict[str, str] = Field(default_factory=dict)
     extraction_metrics: dict[str, Any] = Field(default_factory=dict)
     raw_observation_id: str
@@ -326,3 +392,25 @@ class BusinessFullProfileResponse(BaseModel):
     media: list[BusinessMediaItem] = Field(default_factory=list)
     section_checkpoints: list[SectionCheckpointItem] = Field(default_factory=list)
     provenance: list[FieldProvenanceItem] = Field(default_factory=list)
+
+
+class StartGoogleMapsRunRequest(BaseModel):
+    run_id: str | None = None
+    country_sequence: list[str] = Field(default_factory=lambda: ["US", "MX"])
+    state_codes_by_country: dict[str, list[str]] = Field(default_factory=dict)
+    category_ids: list[str] = Field(default_factory=list)
+    include_subcategories: bool = True
+    max_businesses: int | None = Field(default=None, ge=1)
+    mode: str = "search_rpc"
+    taxonomy_version_id: str | None = None
+    enable_playwright_fallback: bool = True
+    write_csv: bool = True
+
+
+class StartGoogleMapsRunResponse(BaseModel):
+    run_id: str
+    workflow_id: str
+    task_queue: str
+    status: str
+    taxonomy_version_id: str | None = None
+    message: str

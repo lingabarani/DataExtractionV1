@@ -59,6 +59,11 @@ class GoogleMapsWorkflowInput:
     strict_fixture_category: bool = True
     collect_deep_details: bool = True
     max_review_pages: int = 10
+    taxonomy_version_id: str | None = None
+    max_businesses: int | None = None
+    max_businesses_per_category: int | None = None
+    enable_playwright_fallback: bool = True
+    write_csv: bool = True
 
 
 @dataclass
@@ -84,6 +89,8 @@ class GoogleMapsWorkflowOutput:
     reviews_collected: int = 0
     services_collected: int = 0
     photos_indexed: int = 0
+    businesses_discovered: int = 0
+    csv_rows_written: int = 0
 
 
 @dataclass
@@ -96,6 +103,7 @@ class GoogleMapsPlanInput:
     category_ids: list[str]
     include_subcategories: bool
     taxonomy_path_override: str | None = None
+    taxonomy_version_id: str | None = None
 
 
 @dataclass
@@ -104,6 +112,7 @@ class GoogleMapsPlanOutput:
 
     country_states: list[tuple[str, list[str]]]
     category_ids_by_country: dict[str, list[str]]
+    taxonomy_version_id: str | None = None
 
 
 @dataclass
@@ -142,6 +151,11 @@ class RunCategoryTilesInput:
     strict_fixture_category: bool = True
     collect_deep_details: bool = True
     max_review_pages: int = 10
+    taxonomy_version_id: str | None = None
+    max_businesses: int | None = None
+    max_businesses_per_category: int | None = None
+    enable_playwright_fallback: bool = True
+    write_csv: bool = True
 
 
 @dataclass
@@ -163,6 +177,7 @@ class RunCategoryTilesOutput:
     reviews_collected: int = 0
     services_collected: int = 0
     photos_indexed: int = 0
+    csv_rows_written: int = 0
 
 
 @dataclass
@@ -295,10 +310,16 @@ async def build_google_maps_execution_plan_activity(
 
     with session_scope(settings) as session:
         repo = GoogleMapsStage1Repository(session)
-        if repo.get_active_taxonomy_version() is None:
-            import_taxonomy_file(session, source_path=tax_path)
-            session.flush()
-        ver = repo.get_active_taxonomy_version()
+        ver = None
+        if payload.taxonomy_version_id:
+            from uuid import UUID
+
+            ver = repo.get_taxonomy_version(UUID(payload.taxonomy_version_id))
+        if ver is None:
+            if repo.get_active_taxonomy_version() is None:
+                import_taxonomy_file(session, source_path=tax_path)
+                session.flush()
+            ver = repo.get_active_taxonomy_version()
         assert ver is not None
 
         country_states: list[tuple[str, list[str]]] = []
@@ -329,6 +350,7 @@ async def build_google_maps_execution_plan_activity(
     return GoogleMapsPlanOutput(
         country_states=country_states,
         category_ids_by_country=cats_by_country,
+        taxonomy_version_id=str(ver.id),
     )
 
 
@@ -366,7 +388,7 @@ async def run_google_maps_category_tiles_activity(
         GoogleMapsConnector,
     )
     from packages.agents.stage_1_discovery.google_maps.geography import (
-        prepare_and_persist_state_tiles,
+        load_persisted_state_tiles,
         resolve_state_boundary,
     )
     from packages.agents.stage_1_discovery.google_maps.orchestrator import (
@@ -409,10 +431,16 @@ async def run_google_maps_category_tiles_activity(
             settings=settings,
         )
         repo = GoogleMapsStage1Repository(session)
-        if repo.get_active_taxonomy_version() is None:
-            import_taxonomy_file(session, source_path=tax_path)
-            session.flush()
-        ver = repo.get_active_taxonomy_version()
+        ver = None
+        if payload.taxonomy_version_id:
+            from uuid import UUID
+
+            ver = repo.get_taxonomy_version(UUID(payload.taxonomy_version_id))
+        if ver is None:
+            if repo.get_active_taxonomy_version() is None:
+                import_taxonomy_file(session, source_path=tax_path)
+                session.flush()
+            ver = repo.get_active_taxonomy_version()
         assert ver is not None
 
         entries = repo.list_active_entries_for_country(
@@ -426,7 +454,7 @@ async def run_google_maps_category_tiles_activity(
             include_subcategories=payload.include_subcategories,
             max_subcategories_per_category=payload.max_subcategories_per_category,
         )
-        tiles = prepare_and_persist_state_tiles(
+        tiles = load_persisted_state_tiles(
             session,
             country_code=payload.country_code,
             state_code=payload.state_code,
@@ -457,6 +485,10 @@ async def run_google_maps_category_tiles_activity(
                 strict_fixture_category=payload.strict_fixture_category,
                 collect_deep_details=payload.collect_deep_details,
                 max_review_pages=payload.max_review_pages,
+                taxonomy_version_id=ver.id,
+                max_businesses=payload.max_businesses,
+                enable_playwright_fallback=payload.enable_playwright_fallback,
+                write_csv=payload.write_csv,
                 heartbeat_cb=heartbeat_progress,
             )
         finally:
@@ -478,6 +510,7 @@ async def run_google_maps_category_tiles_activity(
         reviews_collected=outcome.reviews_collected,
         services_collected=outcome.services_collected,
         photos_indexed=outcome.photos_indexed,
+        csv_rows_written=getattr(outcome, "csv_rows_written", 0),
     )
 
 
@@ -565,6 +598,8 @@ class GoogleMapsDiscoveryWorkflow:
         self._reviews_collected: int = 0
         self._services_collected: int = 0
         self._photos_indexed: int = 0
+        self._businesses_discovered: int = 0
+        self._csv_rows_written: int = 0
 
     @workflow.signal
     def request_stop(self) -> None:
@@ -594,6 +629,8 @@ class GoogleMapsDiscoveryWorkflow:
             "reviews_collected": self._reviews_collected,
             "services_collected": self._services_collected,
             "photos_indexed": self._photos_indexed,
+            "businesses_discovered": self._businesses_discovered,
+            "csv_rows_written": self._csv_rows_written,
             "stop_requested": self._stop_requested,
         }
 
@@ -643,6 +680,7 @@ class GoogleMapsDiscoveryWorkflow:
                 category_ids=list(payload.category_ids),
                 include_subcategories=payload.include_subcategories,
                 taxonomy_path_override=payload.taxonomy_path_override,
+                taxonomy_version_id=payload.taxonomy_version_id,
             ),
             result_type=GoogleMapsPlanOutput,
             start_to_close_timeout=timedelta(seconds=120),
@@ -651,13 +689,19 @@ class GoogleMapsDiscoveryWorkflow:
 
         total_pages = 0
         for country_code, state_codes in plan.country_states:
-            if self._stop_requested:
+            if self._stop_requested or (
+                payload.max_businesses is not None
+                and self._businesses_discovered >= payload.max_businesses
+            ):
                 break
             self._current_country = country_code
             cat_ids = plan.category_ids_by_country.get(country_code, [])
 
             for state_code in state_codes:
-                if self._stop_requested:
+                if self._stop_requested or (
+                    payload.max_businesses is not None
+                    and self._businesses_discovered >= payload.max_businesses
+                ):
                     break
                 self._current_state = state_code
                 self._current_category = None
@@ -677,9 +721,24 @@ class GoogleMapsDiscoveryWorkflow:
                 )
 
                 for cat_id in cat_ids:
-                    if self._stop_requested:
+                    if self._stop_requested or (
+                        payload.max_businesses is not None
+                        and self._businesses_discovered >= payload.max_businesses
+                    ):
                         break
                     self._current_category = cat_id
+                    remaining_budget = (
+                        max(0, payload.max_businesses - self._businesses_discovered)
+                        if payload.max_businesses is not None
+                        else None
+                    )
+                    if payload.max_businesses_per_category is not None:
+                        cat_cap = max(0, int(payload.max_businesses_per_category))
+                        remaining_budget = (
+                            cat_cap
+                            if remaining_budget is None
+                            else min(remaining_budget, cat_cap)
+                        )
 
                     cat_out: RunCategoryTilesOutput = await workflow.execute_activity(
                         GOOGLE_MAPS_RUN_CATEGORY_ACTIVITY_NAME,
@@ -705,6 +764,10 @@ class GoogleMapsDiscoveryWorkflow:
                             strict_fixture_category=payload.strict_fixture_category,
                             collect_deep_details=payload.collect_deep_details,
                             max_review_pages=payload.max_review_pages,
+                            taxonomy_version_id=plan.taxonomy_version_id,
+                            max_businesses=remaining_budget,
+                            enable_playwright_fallback=payload.enable_playwright_fallback,
+                            write_csv=payload.write_csv,
                         ),
                         result_type=RunCategoryTilesOutput,
                         start_to_close_timeout=timeouts.start_to_close_timeout,
@@ -721,6 +784,8 @@ class GoogleMapsDiscoveryWorkflow:
                     self._reviews_collected += cat_out.reviews_collected
                     self._services_collected += cat_out.services_collected
                     self._photos_indexed += cat_out.photos_indexed
+                    self._businesses_discovered += cat_out.businesses_discovered
+                    self._csv_rows_written += cat_out.csv_rows_written
                     total_pages += cat_out.total_tasks
 
                 if not self._stop_requested:
@@ -747,4 +812,6 @@ class GoogleMapsDiscoveryWorkflow:
             reviews_collected=self._reviews_collected,
             services_collected=self._services_collected,
             photos_indexed=self._photos_indexed,
+            businesses_discovered=self._businesses_discovered,
+            csv_rows_written=self._csv_rows_written,
         )

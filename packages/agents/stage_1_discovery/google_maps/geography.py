@@ -49,6 +49,8 @@ class GeneratedGeoTile:
     overlap_km: float
     parent_tile_id: str | None = None
     depth: int = 0
+    clipped_area_ratio: float = 1.0
+    polygon_wkt: str | None = None
 
 
 def _rect_poly(min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> tuple[LonLat, ...]:
@@ -261,6 +263,33 @@ def point_in_state_boundary(spec: StateBoundarySpec, lat: float, lon: float) -> 
     return any(_point_in_ring(lon, lat, ring) for ring in spec.polygons)
 
 
+def _tile_polygon_wkt(min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> str:
+    return (
+        f"POLYGON(({min_lon:.6f} {min_lat:.6f}, {max_lon:.6f} {min_lat:.6f}, "
+        f"{max_lon:.6f} {max_lat:.6f}, {min_lon:.6f} {max_lat:.6f}, {min_lon:.6f} {min_lat:.6f}))"
+    )
+
+
+def _compute_clipped_area_ratio(
+    spec: StateBoundarySpec,
+    min_lat: float,
+    max_lat: float,
+    min_lon: float,
+    max_lon: float,
+    *,
+    grid_n: int = 5,
+) -> float:
+    inside = 0
+    total = grid_n * grid_n
+    for i in range(grid_n):
+        lat = min_lat + ((i + 0.5) / grid_n) * (max_lat - min_lat)
+        for j in range(grid_n):
+            lon = min_lon + ((j + 0.5) / grid_n) * (max_lon - min_lon)
+            if point_in_state_boundary(spec, lat, lon):
+                inside += 1
+    return round(inside / total, 4)
+
+
 def _cell_intersects_boundary(
     spec: StateBoundarySpec,
     min_lat: float,
@@ -339,6 +368,10 @@ def generate_state_tiles(
                     center_lon=round(c_lon, 6),
                     radius_km=max(1.0, radius_km),
                     overlap_km=overlap_km,
+                    clipped_area_ratio=_compute_clipped_area_ratio(
+                        spec, t_min_lat, t_max_lat, t_min_lon, t_max_lon
+                    ),
+                    polygon_wkt=_tile_polygon_wkt(t_min_lon, t_min_lat, t_max_lon, t_max_lat),
                 )
             )
     return tiles
@@ -388,6 +421,10 @@ def subdivide_geo_tile(
                 overlap_km=overlap_km,
                 parent_tile_id=tile.tile_id,
                 depth=next_depth,
+                clipped_area_ratio=_compute_clipped_area_ratio(
+                    spec, q_min_lat, q_max_lat, q_min_lon, q_max_lon
+                ),
+                polygon_wkt=_tile_polygon_wkt(q_min_lon, q_min_lat, q_max_lon, q_max_lat),
             )
         )
 
@@ -417,6 +454,10 @@ def subdivide_geo_tile(
                     overlap_km=overlap_km,
                     parent_tile_id=tile.tile_id,
                     depth=next_depth,
+                    clipped_area_ratio=_compute_clipped_area_ratio(
+                        spec, q_min_lat, q_max_lat, q_min_lon, q_max_lon
+                    ),
+                    polygon_wkt=_tile_polygon_wkt(q_min_lon, q_min_lat, q_max_lon, q_max_lat),
                 )
             )
     return children
@@ -501,6 +542,8 @@ def prepare_and_persist_state_tiles(
             radius_km=t.radius_km,
             overlap_km=t.overlap_km,
             boundary_method="polygon_grid",
+            clipped_area_ratio=t.clipped_area_ratio,
+            polygon_wkt=t.polygon_wkt,
             metadata_json={
                 "interior_sample_coverage": f"{covered_pts}/{total_pts}",
                 "parent_tile_id": t.parent_tile_id,
@@ -509,3 +552,148 @@ def prepare_and_persist_state_tiles(
         )
         persisted.append((t, row))
     return persisted
+
+
+def load_persisted_state_tiles(
+    session: Session,
+    *,
+    country_code: str,
+    state_code: str,
+    cell_step_km: float = 120.0,
+    max_grid_axis: int = 8,
+) -> list[tuple[GeneratedGeoTile, Any]]:
+    """Reuse root state tiles already persisted in PostgreSQL; generate only if missing."""
+    repo = GoogleMapsStage1Repository(session)
+    existing = repo.list_root_tiles_for_state(
+        country_code=country_code,
+        state_code=state_code,
+    )
+    if existing:
+        rehydrated: list[tuple[GeneratedGeoTile, Any]] = []
+        for row in existing:
+            meta = row.metadata_json or {}
+            rehydrated.append(
+                (
+                    GeneratedGeoTile(
+                        tile_id=row.tile_id,
+                        country_code=row.country_code,
+                        state_code=row.state_code,
+                        state_name=row.state_name,
+                        row_idx=row.row_idx,
+                        col_idx=row.col_idx,
+                        min_lat=row.min_lat,
+                        max_lat=row.max_lat,
+                        min_lon=row.min_lon,
+                        max_lon=row.max_lon,
+                        center_lat=row.center_lat,
+                        center_lon=row.center_lon,
+                        radius_km=row.radius_km,
+                        overlap_km=row.overlap_km,
+                        parent_tile_id=meta.get("parent_tile_id"),
+                        depth=int(meta.get("depth") or 0),
+                        clipped_area_ratio=float(getattr(row, "clipped_area_ratio", 1.0) or 1.0),
+                        polygon_wkt=getattr(row, "polygon_wkt", None),
+                    ),
+                    row,
+                )
+            )
+        return rehydrated
+
+    return prepare_and_persist_state_tiles(
+        session,
+        country_code=country_code,
+        state_code=state_code,
+        cell_step_km=cell_step_km,
+        max_grid_axis=max_grid_axis,
+    )
+
+
+def validate_category_coverage(
+    session: Session,
+    *,
+    run_id: str,
+    country_code: str,
+    state_code: str,
+    category_id: str,
+) -> dict[str, Any]:
+    """Validate geographic & quadtree completion status across all tasks in a category."""
+    from sqlalchemy import select
+
+    from packages.database.models.google_maps import GoogleMapsScrapeTask
+
+    tasks = list(
+        session.scalars(
+            select(GoogleMapsScrapeTask).where(
+                GoogleMapsScrapeTask.run_id == run_id,
+                GoogleMapsScrapeTask.country_code == country_code,
+                GoogleMapsScrapeTask.state_code == state_code,
+                GoogleMapsScrapeTask.category_id == category_id,
+            )
+        ).all()
+    )
+    total = len(tasks)
+    completed = sum(1 for t in tasks if t.status in {"completed", "completed_zero_results"})
+    uncertain = sum(1 for t in tasks if t.coverage_status == "coverage_uncertain")
+    max_depth = sum(
+        1 for t in tasks if t.status == "limit_reached" or t.coverage_status == "max_depth_reached"
+    )
+    failed = sum(1 for t in tasks if t.status == "failed")
+    blocked = sum(1 for t in tasks if t.status == "blocked")
+    pending = sum(
+        1
+        for t in tasks
+        if t.status in {"pending", "running", "searching", "pagination_pending", "retry_pending"}
+    )
+    return {
+        "valid": total > 0 and failed == 0 and blocked == 0 and pending == 0,
+        "total_tasks": total,
+        "completed": completed,
+        "coverage_uncertain": uncertain,
+        "max_depth_reached": max_depth,
+        "failed": failed,
+        "blocked": blocked,
+        "pending": pending,
+    }
+
+
+def backfill_existing_tile_geometries(session: Session) -> dict[str, int]:
+    """Idempotently backfill polygon_wkt, clipped_area_ratio, and PostGIS geom (SRID 4326) on existing tiles."""
+    from sqlalchemy import select, text
+
+    from packages.database.models.google_maps import GoogleMapsGeoTile
+
+    tiles = list(session.scalars(select(GoogleMapsGeoTile)).all())
+    is_pg = session.bind is not None and session.bind.dialect.name == "postgresql"
+    updated_wkt = 0
+    updated_ratio = 0
+    updated_geom = 0
+
+    for row in tiles:
+        spec = resolve_state_boundary(row.country_code, row.state_code)
+        expected_wkt = _tile_polygon_wkt(row.min_lon, row.min_lat, row.max_lon, row.max_lat)
+        if not row.polygon_wkt:
+            row.polygon_wkt = expected_wkt
+            updated_wkt += 1
+        if row.clipped_area_ratio is None or row.clipped_area_ratio <= 0.0:
+            row.clipped_area_ratio = _compute_clipped_area_ratio(
+                spec, row.min_lat, row.max_lat, row.min_lon, row.max_lon
+            )
+            updated_ratio += 1
+
+    session.flush()
+    if is_pg:
+        res = session.execute(
+            text(
+                "UPDATE raw_extraction.gmaps_geo_tiles "
+                "SET geom = ST_GeomFromText(polygon_wkt, 4326) "
+                "WHERE geom IS NULL AND polygon_wkt IS NOT NULL"
+            )
+        )
+        updated_geom = int(res.rowcount or 0)
+
+    return {
+        "total_tiles": len(tiles),
+        "updated_wkt": updated_wkt,
+        "updated_ratio": updated_ratio,
+        "updated_geom": updated_geom,
+    }

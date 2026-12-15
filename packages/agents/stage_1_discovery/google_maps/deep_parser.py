@@ -20,6 +20,7 @@ from packages.agents.stage_1_discovery.google_maps.deep_models import (
 )
 from packages.agents.stage_1_discovery.google_maps.search_rpc import (
     GoogleMapsParseError,
+    _extract_app_initialization_data,
     detect_block_signal,
     strip_google_xssi_prefix,
 )
@@ -345,38 +346,118 @@ def parse_business_detail_payload(
             payload_dict = loaded
         except ValueError as exc:
             json_ld = _extract_json_ld_local_business(raw_payload)
-            if json_ld is None:
-                raise GoogleMapsParseError(
-                    "Detail HTML response did not contain block signal or parseable LocalBusiness JSON-LD",
-                    source_name=GOOGLE_MAPS_SOURCE_NAME,
-                    retryable=False,
-                ) from exc
-            raw_addr = json_ld.get("address")
-            addr_obj: dict[str, Any] = raw_addr if isinstance(raw_addr, dict) else {}
-            raw_geo = json_ld.get("geo")
-            geo_obj: dict[str, Any] = raw_geo if isinstance(raw_geo, dict) else {}
-            raw_agg = json_ld.get("aggregateRating")
-            agg_obj: dict[str, Any] = raw_agg if isinstance(raw_agg, dict) else {}
-            payload_dict = {
-                "business_name": json_ld.get("name"),
-                "description": json_ld.get("description"),
-                "phone": json_ld.get("telephone"),
-                "website": json_ld.get("url"),
-                "street_address": addr_obj.get("streetAddress"),
-                "city": addr_obj.get("addressLocality"),
-                "state": addr_obj.get("addressRegion"),
-                "postal_code": addr_obj.get("postalCode"),
-                "country": addr_obj.get("addressCountry"),
-                "latitude": geo_obj.get("latitude"),
-                "longitude": geo_obj.get("longitude"),
-                "rating": agg_obj.get("ratingValue"),
-                "review_count": agg_obj.get("reviewCount"),
-                "opening_hours": _normalize_opening_hours(json_ld.get("openingHoursSpecification")),
-                "price_info": json_ld.get("priceRange"),
-                "media": json_ld.get("photo") or json_ld.get("image") or [],
-                "_source_format": "schema_org_json_ld",
-                "_raw_html_length": len(raw_payload),
-            }
+            if json_ld is not None:
+                raw_addr = json_ld.get("address")
+                addr_obj: dict[str, Any] = raw_addr if isinstance(raw_addr, dict) else {}
+                raw_geo = json_ld.get("geo")
+                geo_obj: dict[str, Any] = raw_geo if isinstance(raw_geo, dict) else {}
+                raw_agg = json_ld.get("aggregateRating")
+                agg_obj: dict[str, Any] = raw_agg if isinstance(raw_agg, dict) else {}
+                payload_dict = {
+                    "business_name": json_ld.get("name"),
+                    "description": json_ld.get("description"),
+                    "phone": json_ld.get("telephone"),
+                    "website": json_ld.get("url"),
+                    "street_address": addr_obj.get("streetAddress"),
+                    "city": addr_obj.get("addressLocality"),
+                    "state": addr_obj.get("addressRegion"),
+                    "postal_code": addr_obj.get("postalCode"),
+                    "country": addr_obj.get("addressCountry"),
+                    "latitude": geo_obj.get("latitude"),
+                    "longitude": geo_obj.get("longitude"),
+                    "rating": agg_obj.get("ratingValue"),
+                    "review_count": agg_obj.get("reviewCount"),
+                    "opening_hours": _normalize_opening_hours(
+                        json_ld.get("openingHoursSpecification")
+                    ),
+                    "price_info": json_ld.get("priceRange"),
+                    "media": json_ld.get("photo") or json_ld.get("image") or [],
+                    "_source_format": "schema_org_json_ld",
+                    "_raw_html_length": len(raw_payload),
+                }
+            else:
+                app_state = _extract_app_initialization_data(raw_payload)
+                p_tuple: list[Any] | None = None
+                if isinstance(app_state, list):
+                    if len(app_state) > 6 and isinstance(app_state[6], list) and len(app_state[6]) > 11:
+                        p_tuple = app_state[6]
+                    elif (
+                        len(app_state) > 0
+                        and isinstance(app_state[0], list)
+                        and len(app_state[0]) > 1
+                        and isinstance(app_state[0][1], list)
+                        and len(app_state[0][1]) > 1
+                        and isinstance(app_state[0][1][1], list)
+                        and len(app_state[0][1][1]) > 14
+                        and isinstance(app_state[0][1][1][14], list)
+                    ):
+                        p_tuple = app_state[0][1][1][14]
+                if not p_tuple or not (len(p_tuple) > 11 and p_tuple[11]):
+                    raise GoogleMapsParseError(
+                        "Detail HTML response did not contain block signal, JSON-LD, or verified APP_INITIALIZATION_STATE place data",
+                        source_name=GOOGLE_MAPS_SOURCE_NAME,
+                        retryable=False,
+                    ) from exc
+
+                raw_phone = (
+                    p_tuple[178][0][0]
+                    if len(p_tuple) > 178
+                    and isinstance(p_tuple[178], list)
+                    and p_tuple[178]
+                    and isinstance(p_tuple[178][0], list)
+                    and p_tuple[178][0]
+                    else None
+                )
+                raw_e164 = (
+                    p_tuple[178][0][3]
+                    if len(p_tuple) > 178
+                    and isinstance(p_tuple[178], list)
+                    and p_tuple[178]
+                    and isinstance(p_tuple[178][0], list)
+                    and len(p_tuple[178][0]) > 3
+                    else None
+                )
+                cats = (
+                    [str(c).strip() for c in p_tuple[13] if c is not None and str(c).strip()]
+                    if len(p_tuple) > 13 and isinstance(p_tuple[13], list)
+                    else []
+                )
+                payload_dict = {
+                    "business_name": _clean_str(p_tuple[11]),
+                    "ftid": _clean_str(p_tuple[10]) if len(p_tuple) > 10 else None,
+                    "primary_category": cats[0] if cats else None,
+                    "additional_categories": cats,
+                    "address": _clean_str(p_tuple[39]) if len(p_tuple) > 39 else None,
+                    "website": (
+                        _clean_str(p_tuple[7][0])
+                        if len(p_tuple) > 7 and isinstance(p_tuple[7], list) and p_tuple[7]
+                        else None
+                    ),
+                    "phone": _clean_str(raw_phone),
+                    "international_phone": _clean_str(raw_e164),
+                    "latitude": (
+                        _clean_float(p_tuple[9][2])
+                        if len(p_tuple) > 9 and isinstance(p_tuple[9], list) and len(p_tuple[9]) > 2
+                        else None
+                    ),
+                    "longitude": (
+                        _clean_float(p_tuple[9][3])
+                        if len(p_tuple) > 9 and isinstance(p_tuple[9], list) and len(p_tuple[9]) > 3
+                        else None
+                    ),
+                    "rating": (
+                        _clean_float(p_tuple[4][7])
+                        if len(p_tuple) > 4 and isinstance(p_tuple[4], list) and len(p_tuple[4]) > 7
+                        else None
+                    ),
+                    "review_count": (
+                        _clean_int(p_tuple[4][8])
+                        if len(p_tuple) > 4 and isinstance(p_tuple[4], list) and len(p_tuple[4]) > 8
+                        else None
+                    ),
+                    "_source_format": "app_initialization_state",
+                    "_raw_html_length": len(raw_payload),
+                }
     elif isinstance(raw_payload, dict):
         payload_dict = dict(raw_payload)
     else:

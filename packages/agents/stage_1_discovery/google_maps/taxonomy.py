@@ -243,16 +243,27 @@ def validate_taxonomy_csv_rows(rows: list[dict[str, str]]) -> tuple[list[dict[st
     return parsed, tuple(warnings)
 
 
-def import_taxonomy_file(
+def _extract_csv_from_bytes(filename: str, raw_bytes: bytes) -> tuple[str, bytes]:
+    if filename.lower().endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+            if not csv_names:
+                raise ValidationError(f"No CSV file inside taxonomy archive: {filename}")
+            return Path(csv_names[0]).name, zf.read(csv_names[0])
+    return Path(filename).name, raw_bytes
+
+
+def import_taxonomy_bytes(
     session: Session,
     *,
-    source_path: Path = DEFAULT_TAXONOMY_CSV_PATH,
+    filename: str,
+    raw_bytes: bytes,
     version_label: str | None = None,
     activate: bool = True,
 ) -> TaxonomyValidationReport:
-    """Import and validate the Google Maps B2B taxonomy CSV/ZIP idempotently into PostgreSQL."""
-    filename, raw_bytes = _read_taxonomy_bytes(source_path)
-    file_sha = hashlib.sha256(raw_bytes).hexdigest()
+    """Import and validate an uploaded Google Maps B2B taxonomy CSV/ZIP idempotently."""
+    resolved_name, csv_bytes = _extract_csv_from_bytes(filename, raw_bytes)
+    file_sha = hashlib.sha256(csv_bytes).hexdigest()
     repo = GoogleMapsStage1Repository(session)
 
     existing = repo.get_taxonomy_version_by_sha(file_sha)
@@ -281,7 +292,7 @@ def import_taxonomy_file(
             warnings=tuple(existing.validation_warnings_json),
         )
 
-    csv_text = raw_bytes.decode("utf-8-sig")
+    csv_text = csv_bytes.decode("utf-8-sig")
     raw_rows = list(csv.DictReader(io.StringIO(csv_text)))
     parsed_rows, warnings = validate_taxonomy_csv_rows(raw_rows)
 
@@ -295,7 +306,7 @@ def import_taxonomy_file(
 
     version_row = TaxonomyImportVersion(
         version_label=resolved_label,
-        source_filename=filename,
+        source_filename=resolved_name,
         file_sha256=file_sha,
         total_rows=len(parsed_rows),
         main_categories_count=len(main_cats),
@@ -330,6 +341,24 @@ def import_taxonomy_file(
         active_rows_count=active_count,
         inactive_rows_count=len(parsed_rows) - active_count,
         warnings=warnings,
+    )
+
+
+def import_taxonomy_file(
+    session: Session,
+    *,
+    source_path: Path = DEFAULT_TAXONOMY_CSV_PATH,
+    version_label: str | None = None,
+    activate: bool = True,
+) -> TaxonomyValidationReport:
+    """Import and validate the Google Maps B2B taxonomy CSV/ZIP idempotently into PostgreSQL."""
+    filename, raw_bytes = _read_taxonomy_bytes(source_path)
+    return import_taxonomy_bytes(
+        session,
+        filename=filename,
+        raw_bytes=raw_bytes,
+        version_label=version_label,
+        activate=activate,
     )
 
 
@@ -409,19 +438,22 @@ def build_localized_search_query(
 ) -> tuple[str, str]:
     """Select English or Spanish Google Maps search text honoring taxonomy metadata."""
     cc = country_code.strip().upper()
-    pref = (language_preference or ("es" if cc == "MX" and target.search_query_es else "en")).lower()
+    pref = (language_preference or ("es" if cc == "MX" else "en")).lower()
 
-    if cc == "MX" and pref == "es" and target.search_query_es:
-        raw_es = target.search_query_es
-        query_text = (
-            raw_es.replace("{city}", "")
-            .replace("{state_or_entity}", state_name)
-            .replace("{country}", "México")
-            .replace(" ,", ",")
-            .replace("en ,", "en")
-        )
-        cleaned = " ".join(query_text.split()).strip(" ,")
-        return cleaned, "es"
+    if cc == "MX" and pref == "es":
+        if target.search_query_es:
+            raw_es = target.search_query_es
+            query_text = (
+                raw_es.replace("{city}", "")
+                .replace("{state_or_entity}", state_name)
+                .replace("{country}", "México")
+                .replace(" ,", ",")
+                .replace("en ,", "en")
+            )
+            cleaned = " ".join(query_text.split()).strip(" ,")
+            return cleaned, "es"
+        base = target.primary_query.replace("near me", "").strip() or target.subcategory_name
+        return f"{base} en {state_name}, México", "es"
 
     base = target.primary_query.replace("near me", "").strip() or target.subcategory_name
     country_label = "USA" if cc == "US" else "Mexico"

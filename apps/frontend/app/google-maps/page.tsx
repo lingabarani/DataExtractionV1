@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, FolderTree, Globe, MapPin, Phone, Star } from "lucide-react";
+import { ChevronDown, ChevronRight, FileSpreadsheet, FolderTree, Globe, MapPin, Phone, Play, Star, Upload } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 
 import {
@@ -8,6 +8,8 @@ import {
   GoogleMapsBusinessFullProfile,
   GoogleMapsRunProgressResponse,
   GoogleMapsStorageResponse,
+  GoogleMapsTaxonomyImportResponse,
+  StartGoogleMapsRunResponse,
 } from "@/services/api-client";
 
 export default function GoogleMapsStage1Page() {
@@ -23,6 +25,21 @@ export default function GoogleMapsStage1Page() {
   const [selectedProfile, setSelectedProfile] = useState<GoogleMapsBusinessFullProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [taxonomyFile, setTaxonomyFile] = useState<File | null>(null);
+  const [taxonomyVersionLabel, setTaxonomyVersionLabel] = useState("");
+  const [uploadingTaxonomy, setUploadingTaxonomy] = useState(false);
+  const [taxonomyUploadResult, setTaxonomyUploadResult] = useState<GoogleMapsTaxonomyImportResponse | null>(null);
+
+  const [launchCountries, setLaunchCountries] = useState("US,MX");
+  const [launchStates, setLaunchStates] = useState("");
+  const [launchCategoryIds, setLaunchCategoryIds] = useState("");
+  const [launchMaxBusinesses, setLaunchMaxBusinesses] = useState("50");
+  const [launchMode, setLaunchMode] = useState("search_rpc");
+  const [launchPlaywrightFallback, setLaunchPlaywrightFallback] = useState(true);
+  const [launchWriteCsv, setLaunchWriteCsv] = useState(true);
+  const [startingRun, setStartingRun] = useState(false);
+  const [startedRunInfo, setStartedRunInfo] = useState<StartGoogleMapsRunResponse | null>(null);
 
   const loadStorage = useCallback(
     async (isCancelled?: () => boolean) => {
@@ -59,6 +76,66 @@ export default function GoogleMapsStage1Page() {
       setProgress(p);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch run progress");
+    }
+  };
+
+  const handleTaxonomyUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!taxonomyFile) return;
+    setUploadingTaxonomy(true);
+    setError(null);
+    try {
+      const res = await apiClient.uploadGoogleMapsTaxonomy(
+        taxonomyFile,
+        taxonomyVersionLabel.trim() || undefined,
+      );
+      setTaxonomyUploadResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload taxonomy file");
+    } finally {
+      setUploadingTaxonomy(false);
+    }
+  };
+
+  const handleStartStage1Run = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStartingRun(true);
+    setError(null);
+    try {
+      const countries = launchCountries
+        .split(",")
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean);
+      const parsedStates = launchStates
+        .split(",")
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const stateMap: Record<string, string[]> = {};
+      if (parsedStates.length > 0 && countries.length > 0) {
+        stateMap[countries[0]] = parsedStates;
+      }
+      const parsedCats = launchCategoryIds
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const parsedMax = launchMaxBusinesses.trim() ? Number.parseInt(launchMaxBusinesses.trim(), 10) : null;
+
+      const res = await apiClient.startGoogleMapsRun({
+        country_sequence: countries.length > 0 ? countries : ["US", "MX"],
+        state_codes_by_country: stateMap,
+        category_ids: parsedCats,
+        max_businesses: parsedMax && Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : null,
+        mode: launchMode,
+        taxonomy_version_id: taxonomyUploadResult?.version_id ?? null,
+        enable_playwright_fallback: launchPlaywrightFallback,
+        write_csv: launchWriteCsv,
+      });
+      setStartedRunInfo(res);
+      setRunIdInput(res.run_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start Stage 1 Google Maps job");
+    } finally {
+      setStartingRun(false);
     }
   };
 
@@ -99,7 +176,7 @@ export default function GoogleMapsStage1Page() {
       )}
 
       {/* Stage 1 Deep Extraction Progress Counters */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="bg-white rounded-xl border border-slate-200 p-3">
           <p className="text-[11px] font-medium text-slate-500">Businesses Discovered</p>
           <p className="text-lg font-bold text-slate-900">{counters?.businesses_discovered ?? storage?.total_businesses ?? 0}</p>
@@ -122,11 +199,140 @@ export default function GoogleMapsStage1Page() {
           </p>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3">
+          <p className="text-[11px] font-medium text-slate-500">7-CSV Exports Ready</p>
+          <p className="text-lg font-bold text-indigo-700">
+            {counters?.csv_exports_completed ?? 0}
+          </p>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-3">
           <p className="text-[11px] font-medium text-slate-500">Failed / Blocked Sections</p>
           <p className="text-lg font-bold text-rose-700">
             {counters?.failed_extraction_tasks ?? 0} / {counters?.blocked_requests ?? 0}
           </p>
         </div>
+      </div>
+
+      {/* Taxonomy Upload & Single Stage 1 Job Launcher */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form onSubmit={(e) => void handleTaxonomyUpload(e)} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <Upload className="h-4 w-4 text-sky-600" />
+            <h2>Upload Custom Taxonomy (CSV / ZIP)</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <input
+              type="file"
+              accept=".csv,.zip"
+              aria-label="Taxonomy CSV or ZIP file"
+              onChange={(e) => setTaxonomyFile(e.target.files?.[0] ?? null)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs file:mr-2 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-xs"
+            />
+            <input
+              type="text"
+              value={taxonomyVersionLabel}
+              onChange={(e) => setTaxonomyVersionLabel(e.target.value)}
+              placeholder="Optional version label (e.g. v3-custom)"
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="submit"
+              disabled={!taxonomyFile || uploadingTaxonomy}
+              className="rounded-lg bg-slate-900 disabled:bg-slate-300 text-white px-4 py-1.5 text-xs font-medium"
+            >
+              {uploadingTaxonomy ? "Uploading..." : "Upload & Activate Taxonomy"}
+            </button>
+            {taxonomyUploadResult && (
+              <span className="text-[11px] text-emerald-700 font-medium">
+                Active: {taxonomyUploadResult.version_label} ({taxonomyUploadResult.main_categories_count} main cats / {taxonomyUploadResult.total_rows} rows)
+              </span>
+            )}
+          </div>
+        </form>
+
+        <form onSubmit={(e) => void handleStartStage1Run(e)} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <Play className="h-4 w-4 text-emerald-600" />
+            <h2>Start Unified Stage 1 Google Maps Job</h2>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <input
+              type="text"
+              value={launchCountries}
+              onChange={(e) => setLaunchCountries(e.target.value)}
+              placeholder="Countries (US,MX)"
+              aria-label="Country Sequence"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+            />
+            <input
+              type="text"
+              value={launchStates}
+              onChange={(e) => setLaunchStates(e.target.value)}
+              placeholder="States (e.g. RI,AL)"
+              aria-label="State Codes"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+            />
+            <input
+              type="text"
+              value={launchCategoryIds}
+              onChange={(e) => setLaunchCategoryIds(e.target.value)}
+              placeholder="Category IDs (opt)"
+              aria-label="Category IDs"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+            />
+            <input
+              type="number"
+              min={1}
+              value={launchMaxBusinesses}
+              onChange={(e) => setLaunchMaxBusinesses(e.target.value)}
+              placeholder="Max businesses"
+              aria-label="Max Businesses"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                value={launchMode}
+                onChange={(e) => setLaunchMode(e.target.value)}
+                aria-label="Collection Mode"
+                className="rounded border border-slate-300 px-2 py-1 text-xs"
+              >
+                <option value="search_rpc">search_rpc (live HTTPX)</option>
+                <option value="fixture">fixture (offline test)</option>
+              </select>
+              <label className="inline-flex items-center gap-1 text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={launchPlaywrightFallback}
+                  onChange={(e) => setLaunchPlaywrightFallback(e.target.checked)}
+                />
+                Playwright Fallback
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={launchWriteCsv}
+                  onChange={(e) => setLaunchWriteCsv(e.target.checked)}
+                />
+                Write 7 CSVs
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={startingRun}
+              className="rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white px-4 py-1.5 text-xs font-medium"
+            >
+              {startingRun ? "Starting..." : "Start Stage 1 Job"}
+            </button>
+          </div>
+          {startedRunInfo && (
+            <p className="text-[11px] text-emerald-700 font-mono">
+              Started {startedRunInfo.run_id} ({startedRunInfo.workflow_id}) on {startedRunInfo.task_queue}
+            </p>
+          )}
+        </form>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -220,7 +426,63 @@ export default function GoogleMapsStage1Page() {
               </button>
             </form>
             {progress && (
-              <div className="space-y-2 text-xs">
+              <div className="space-y-3 text-xs">
+                {(progress.search_coverage ||
+                  progress.extraction_completeness ||
+                  progress.storage_completeness) && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    {progress.search_coverage && (
+                      <div className="rounded bg-blue-50/60 border border-blue-100 p-2.5 space-y-0.5">
+                        <p className="font-semibold text-blue-900">
+                          Search Coverage ({progress.search_coverage.search_coverage_percent}%)
+                        </p>
+                        <p className="text-[11px] text-blue-800">
+                          {progress.search_coverage.completed_tasks} ok &middot;{" "}
+                          {progress.search_coverage.zero_result_tasks} zero &middot;{" "}
+                          {progress.search_coverage.coverage_uncertain_tasks} uncertain &middot;{" "}
+                          {progress.search_coverage.max_depth_reached_tasks} max_depth
+                        </p>
+                        <p className="text-[11px] text-blue-700">
+                          {progress.search_coverage.pages_fetched} pages &middot;{" "}
+                          {progress.search_coverage.failed_tasks} failed &middot;{" "}
+                          {progress.search_coverage.blocked_tasks} blocked
+                        </p>
+                      </div>
+                    )}
+                    {progress.extraction_completeness && (
+                      <div className="rounded bg-emerald-50/60 border border-emerald-100 p-2.5 space-y-0.5">
+                        <p className="font-semibold text-emerald-900">
+                          Extraction Completeness ({progress.extraction_completeness.avg_completeness_percent}%)
+                        </p>
+                        <p className="text-[11px] text-emerald-800">
+                          {progress.extraction_completeness.unique_places} unique &middot;{" "}
+                          {progress.extraction_completeness.completed_businesses} complete &middot;{" "}
+                          {progress.extraction_completeness.partial_businesses} partial
+                        </p>
+                        <p className="text-[11px] text-emerald-700">
+                          {progress.extraction_completeness.reviews_collected} reviews &middot;{" "}
+                          {progress.extraction_completeness.failed_businesses} failed &middot;{" "}
+                          {progress.extraction_completeness.blocked_businesses} blocked
+                        </p>
+                      </div>
+                    )}
+                    {progress.storage_completeness && (
+                      <div className="rounded bg-amber-50/60 border border-amber-100 p-2.5 space-y-0.5">
+                        <p className="font-semibold text-amber-900">
+                          Storage Completeness ({progress.storage_completeness.storage_completeness_percent}%)
+                        </p>
+                        <p className="text-[11px] text-amber-800">
+                          {progress.storage_completeness.csv_exported_businesses}/
+                          {progress.storage_completeness.total_businesses_in_db} CSV exported
+                        </p>
+                        <p className="text-[11px] text-amber-700">
+                          {progress.storage_completeness.csv_pending_businesses} pending &middot;{" "}
+                          {progress.storage_completeness.csv_failed_businesses} failed
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {progress.countries.map((c) => (
                   <div key={c.country_code} className="rounded bg-slate-50 p-3 border border-slate-100 space-y-1.5">
                     <p className="font-semibold text-slate-900">
@@ -303,6 +565,10 @@ export default function GoogleMapsStage1Page() {
                             </span>
                             <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
                               {Math.round(rec.completeness_percent ?? 0)}%
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              <FileSpreadsheet className="h-2.5 w-2.5" />
+                              CSV: {rec.csv_export_status ?? "pending"}
                             </span>
                           </div>
                           <p className="font-mono text-[11px] text-slate-600 flex items-center justify-end gap-1">
@@ -447,7 +713,9 @@ export default function GoogleMapsStage1Page() {
 
                               {/* 12. Extraction History */}
                               <div className="md:col-span-2 bg-white rounded border border-slate-200 p-3 space-y-1">
-                                <h3 className="font-semibold text-slate-900">12. Extraction History</h3>
+                                <h3 className="font-semibold text-slate-900">
+                                  12. Extraction History &middot; CSV Export ({selectedProfile.csv_export_status ?? "pending"})
+                                </h3>
                                 <div className="flex flex-wrap gap-2">
                                   {selectedProfile.section_checkpoints.map((chk) => (
                                     <span key={chk.section_name} className="rounded bg-slate-100 px-2 py-0.5 text-[10px]">

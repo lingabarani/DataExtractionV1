@@ -56,6 +56,8 @@ test.describe("Google Maps Stage 1 Deep Extraction Dashboard", () => {
               services: ["5-Axis CNC Milling", "CMM Quality Inspection"],
               detail_extraction_status: "partial",
               completeness_percent: 80,
+              csv_export_status: "completed",
+              csv_exported_sections: ["businesses", "business_details", "reviews", "services", "attributes", "media"],
               reviews_collected: 3,
               services_collected: 2,
               photos_indexed: 2,
@@ -72,6 +74,7 @@ test.describe("Google Maps Stage 1 Deep Extraction Dashboard", () => {
             photos_indexed: 2,
             failed_extraction_tasks: 0,
             blocked_requests: 0,
+            csv_exports_completed: 1,
           },
         }),
       });
@@ -240,5 +243,90 @@ test.describe("Google Maps Stage 1 Deep Extraction Dashboard", () => {
     await expect(page.getByText("6. Customer Reviews (1)")).toBeVisible();
     await expect(page.getByText("Delivered 500 titanium brackets ahead of schedule.")).toBeVisible();
     await expect(page.getByText("12. Extraction History")).toBeVisible();
+    await expect(page.getByText("CSV: completed")).toBeVisible();
+  });
+
+  test("uploads custom taxonomy and starts unified Stage 1 job", async ({ page }) => {
+    await page.route("**/api/v1/google-maps/storage*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total_businesses: 0,
+          countries: [],
+          records: [],
+          deep_counters: {
+            businesses_discovered: 0,
+            businesses_with_details: 0,
+            businesses_partially_extracted: 0,
+            businesses_fully_extracted: 0,
+            reviews_collected: 0,
+            services_collected: 0,
+            photos_indexed: 0,
+            failed_extraction_tasks: 0,
+            blocked_requests: 0,
+            csv_exports_completed: 0,
+          },
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/google-maps/taxonomy/upload", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          version_id: "44444444-4444-4444-4444-444444444444",
+          version_label: "v3-custom",
+          file_sha256: "abc123",
+          already_imported: false,
+          total_rows: 10,
+          main_categories_count: 2,
+          general_rows_count: 2,
+          subcategory_rows_count: 8,
+          level3_rows_count: 0,
+          active_rows_count: 10,
+          inactive_rows_count: 0,
+          warnings: [],
+        }),
+      });
+    });
+
+    const capturedRunBodies: Array<Record<string, unknown>> = [];
+    await page.route("**/api/v1/google-maps/runs", async (route) => {
+      capturedRunBodies.push(JSON.parse(route.request().postData() || "{}") as Record<string, unknown>);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          run_id: "gmaps-stage1-ui01",
+          workflow_id: "stage-1-discovery-gmaps-stage1-ui01",
+          task_queue: "dex-stage-1-discovery",
+          status: "started",
+          taxonomy_version_id: "44444444-4444-4444-4444-444444444444",
+          message: "Stage 1 Google Maps workflow started on dex-stage-1-discovery",
+        }),
+      });
+    });
+
+    await page.goto("/google-maps");
+    await page.getByLabel("Taxonomy CSV or ZIP file").setInputFiles({
+      name: "custom_taxonomy.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Category ID,Category Name\nCAT001,Hospitals\n"),
+    });
+    await page.getByRole("button", { name: "Upload & Activate Taxonomy" }).click();
+    await expect(page.getByText("Active: v3-custom (2 main cats / 10 rows)")).toBeVisible();
+
+    await page.getByLabel("Country Sequence").fill("US");
+    await page.getByLabel("State Codes").fill("RI");
+    await page.getByLabel("Max Businesses").fill("25");
+    await page.getByRole("button", { name: "Start Stage 1 Job" }).click();
+
+    await expect(page.getByText(/Started gmaps-stage1-ui01/)).toBeVisible();
+    await expect(page.getByPlaceholder("Enter Stage 1 run_id...")).toHaveValue("gmaps-stage1-ui01");
+    expect(capturedRunBodies).toHaveLength(1);
+    expect(capturedRunBodies[0].taxonomy_version_id).toBe("44444444-4444-4444-4444-444444444444");
+    expect(capturedRunBodies[0].max_businesses).toBe(25);
   });
 });

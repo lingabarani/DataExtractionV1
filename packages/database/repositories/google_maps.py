@@ -19,11 +19,15 @@ from packages.database.models.google_maps import (
     GoogleMapsBusinessAttribute,
     GoogleMapsBusinessMedia,
     GoogleMapsBusinessProduct,
+    GoogleMapsBusinessReservation,
     GoogleMapsBusinessReview,
     GoogleMapsBusinessService,
+    GoogleMapsCsvExportLedger,
     GoogleMapsDiscoveredBusiness,
     GoogleMapsGeoTile,
+    GoogleMapsRunBudget,
     GoogleMapsScrapeTask,
+    GoogleMapsSearchPage,
     GoogleMapsSectionCheckpoint,
     TaxonomyEntry,
     TaxonomyImportVersion,
@@ -51,6 +55,26 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             .limit(1)
         )
         return self.session.scalar(stmt)
+
+    def get_taxonomy_version(self, version_id: UUID) -> TaxonomyImportVersion | None:
+        return self.session.get(TaxonomyImportVersion, version_id)
+
+    def list_root_tiles_for_state(
+        self,
+        *,
+        country_code: str,
+        state_code: str,
+    ) -> list[GoogleMapsGeoTile]:
+        stmt = (
+            select(GoogleMapsGeoTile)
+            .where(
+                GoogleMapsGeoTile.country_code == country_code.strip().upper(),
+                GoogleMapsGeoTile.state_code == state_code.strip().upper(),
+                GoogleMapsGeoTile.boundary_method == "polygon_grid",
+            )
+            .order_by(GoogleMapsGeoTile.row_idx.asc(), GoogleMapsGeoTile.col_idx.asc())
+        )
+        return list(self.session.scalars(stmt).all())
 
     def list_active_entries_for_country(
         self,
@@ -101,8 +125,12 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
         radius_km: float,
         overlap_km: float,
         boundary_method: str,
+        clipped_area_ratio: float = 1.0,
+        polygon_wkt: str | None = None,
         metadata_json: dict[str, Any] | None = None,
     ) -> GoogleMapsGeoTile:
+        from sqlalchemy import text
+
         existing = self.session.scalar(
             select(GoogleMapsGeoTile).where(GoogleMapsGeoTile.tile_id == tile_id)
         )
@@ -116,31 +144,50 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             existing.radius_km = radius_km
             existing.overlap_km = overlap_km
             existing.boundary_method = boundary_method
+            existing.clipped_area_ratio = clipped_area_ratio
+            if polygon_wkt is not None:
+                existing.polygon_wkt = polygon_wkt
             existing.metadata_json = dict(metadata_json or {})
             self.session.flush()
-            return existing
+            target_row = existing
+        else:
+            row = GoogleMapsGeoTile(
+                tile_id=tile_id,
+                country_code=country_code,
+                state_code=state_code,
+                state_name=state_name,
+                row_idx=row_idx,
+                col_idx=col_idx,
+                min_lat=min_lat,
+                max_lat=max_lat,
+                min_lon=min_lon,
+                max_lon=max_lon,
+                center_lat=center_lat,
+                center_lon=center_lon,
+                radius_km=radius_km,
+                overlap_km=overlap_km,
+                boundary_method=boundary_method,
+                clipped_area_ratio=clipped_area_ratio,
+                polygon_wkt=polygon_wkt,
+                metadata_json=dict(metadata_json or {}),
+            )
+            self.session.add(row)
+            self.session.flush()
+            target_row = row
 
-        row = GoogleMapsGeoTile(
-            tile_id=tile_id,
-            country_code=country_code,
-            state_code=state_code,
-            state_name=state_name,
-            row_idx=row_idx,
-            col_idx=col_idx,
-            min_lat=min_lat,
-            max_lat=max_lat,
-            min_lon=min_lon,
-            max_lon=max_lon,
-            center_lat=center_lat,
-            center_lon=center_lon,
-            radius_km=radius_km,
-            overlap_km=overlap_km,
-            boundary_method=boundary_method,
-            metadata_json=dict(metadata_json or {}),
-        )
-        self.session.add(row)
-        self.session.flush()
-        return row
+        if (
+            polygon_wkt
+            and self.session.bind is not None
+            and self.session.bind.dialect.name == "postgresql"
+        ):
+            self.session.execute(
+                text(
+                    "UPDATE raw_extraction.gmaps_geo_tiles "
+                    "SET geom = ST_GeomFromText(:wkt, 4326) WHERE id = :tid"
+                ),
+                {"wkt": polygon_wkt, "tid": target_row.id},
+            )
+        return target_row
 
     def get_or_create_task(
         self,
@@ -161,6 +208,8 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
         tile_id: str,
         search_query: str,
         search_language: str,
+        taxonomy_version_id: UUID | None = None,
+        parent_task_id: UUID | None = None,
     ) -> tuple[GoogleMapsScrapeTask, bool]:
         existing = self.session.scalar(
             select(GoogleMapsScrapeTask).where(
@@ -169,6 +218,10 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             )
         )
         if existing is not None:
+            if taxonomy_version_id is not None and existing.taxonomy_version_id is None:
+                existing.taxonomy_version_id = taxonomy_version_id
+            if parent_task_id is not None and existing.parent_task_id is None:
+                existing.parent_task_id = parent_task_id
             return existing, False
 
         row = GoogleMapsScrapeTask(
@@ -176,7 +229,9 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             task_key=task_key,
             source_id=source_id,
             taxonomy_entry_id=taxonomy_entry_id,
+            taxonomy_version_id=taxonomy_version_id,
             geo_tile_uuid=geo_tile_uuid,
+            parent_task_id=parent_task_id,
             country_code=country_code,
             state_code=state_code,
             state_name=state_name,
@@ -205,12 +260,24 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
         error_type: str | None = None,
         last_error: str | None = None,
         response_metadata_json: dict[str, Any] | None = None,
+        pagination_status: str | None = None,
+        coverage_status: str | None = None,
+        subdivision_reason: str | None = None,
     ) -> GoogleMapsScrapeTask:
         now = datetime.now(timezone.utc)
         task.status = status
-        if status == "running" and task.started_at is None:
+        if status in {"running", "searching"} and task.started_at is None:
             task.started_at = now
-        if status in {"completed", "completed_zero_results", "limit_reached", "failed", "cancelled"}:
+        if status in {
+            "completed",
+            "completed_zero_results",
+            "limit_reached",
+            "coverage_uncertain",
+            "max_depth_reached",
+            "failed",
+            "blocked",
+            "cancelled",
+        }:
             task.completed_at = now
         if pages_fetched is not None:
             task.pages_fetched = pages_fetched
@@ -226,6 +293,12 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
         task.last_error = last_error
         if response_metadata_json is not None:
             task.response_metadata_json = dict(response_metadata_json)
+        if pagination_status is not None:
+            task.pagination_status = pagination_status
+        if coverage_status is not None:
+            task.coverage_status = coverage_status
+        if subdivision_reason is not None:
+            task.subdivision_reason = subdivision_reason
         self.session.flush()
         return task
 
@@ -373,6 +446,7 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
         retry_count: int | None = None,
         last_error: str | None = None,
         last_collected_at: datetime | None = None,
+        partial_reason: str | None = None,
     ) -> GoogleMapsSectionCheckpoint:
         chk = self.get_section_checkpoint(
             discovered_business_id=business.id,
@@ -394,6 +468,7 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
                 retry_count=retry_count or 0,
                 last_error=last_error,
                 last_collected_at=last_collected_at,
+                partial_reason=partial_reason,
             )
             self.session.add(chk)
         else:
@@ -415,6 +490,10 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             chk.last_error = last_error
             if last_collected_at is not None:
                 chk.last_collected_at = last_collected_at
+            if partial_reason is not None:
+                chk.partial_reason = partial_reason
+            elif status in {"completed", "not_available", "not_applicable"}:
+                chk.partial_reason = None
 
         statuses = dict(business.section_statuses_json or {})
         statuses[section_name] = status
@@ -907,4 +986,368 @@ class GoogleMapsStage1Repository(BaseRepository[GoogleMapsScrapeTask]):
             "media": media,
             "checkpoints": checkpoints,
             "provenance": provenance,
+        }
+
+    def list_incomplete_businesses_for_task(
+        self,
+        task_id: UUID,
+    ) -> list[GoogleMapsDiscoveredBusiness]:
+        """Return businesses in a tile task that still have pending/running/failed extraction or unexported CSV."""
+        from sqlalchemy import or_
+
+        stmt = (
+            select(GoogleMapsDiscoveredBusiness)
+            .where(
+                GoogleMapsDiscoveredBusiness.task_id == task_id,
+                or_(
+                    GoogleMapsDiscoveredBusiness.detail_extraction_status.in_(
+                        ["pending", "running", "failed"]
+                    ),
+                    GoogleMapsDiscoveredBusiness.csv_export_status != "completed",
+                ),
+            )
+            .order_by(GoogleMapsDiscoveredBusiness.collected_at.asc())
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def mark_csv_exported(
+        self,
+        business: GoogleMapsDiscoveredBusiness,
+        *,
+        status: str,
+        sections: list[str],
+    ) -> GoogleMapsDiscoveredBusiness:
+        business.csv_export_status = status
+        business.csv_exported_sections_json = list(dict.fromkeys(sections))
+        self.session.flush()
+        return business
+
+    def record_search_page(
+        self,
+        *,
+        search_task_id: UUID,
+        run_id: str,
+        tile_id: str,
+        category_id: str,
+        page_number: int,
+        offset_or_cursor: str | None,
+        requested_count: int,
+        returned_count: int,
+        http_status: int,
+        response_sha256: str,
+        pagination_status: str,
+        has_more: bool,
+        raw_observation_id: UUID | None = None,
+        collected_at: datetime | None = None,
+    ) -> GoogleMapsSearchPage:
+        existing = self.session.scalar(
+            select(GoogleMapsSearchPage).where(
+                GoogleMapsSearchPage.search_task_id == search_task_id,
+                GoogleMapsSearchPage.page_number == page_number,
+            )
+        )
+        now = collected_at or datetime.now(timezone.utc)
+        if existing is not None:
+            existing.offset_or_cursor = offset_or_cursor
+            existing.requested_count = requested_count
+            existing.returned_count = returned_count
+            existing.http_status = http_status
+            existing.response_sha256 = response_sha256
+            existing.pagination_status = pagination_status
+            existing.has_more = has_more
+            if raw_observation_id is not None:
+                existing.raw_observation_id = raw_observation_id
+            existing.collected_at = now
+            self.session.flush()
+            return existing
+
+        page = GoogleMapsSearchPage(
+            search_task_id=search_task_id,
+            raw_observation_id=raw_observation_id,
+            run_id=run_id,
+            tile_id=tile_id,
+            category_id=category_id,
+            page_number=page_number,
+            offset_or_cursor=offset_or_cursor,
+            requested_count=requested_count,
+            returned_count=returned_count,
+            http_status=http_status,
+            response_sha256=response_sha256,
+            pagination_status=pagination_status,
+            has_more=has_more,
+            collected_at=now,
+        )
+        self.session.add(page)
+        self.session.flush()
+        return page
+
+    def get_last_search_page(self, search_task_id: UUID) -> GoogleMapsSearchPage | None:
+        return self.session.scalar(
+            select(GoogleMapsSearchPage)
+            .where(GoogleMapsSearchPage.search_task_id == search_task_id)
+            .order_by(GoogleMapsSearchPage.page_number.desc())
+            .limit(1)
+        )
+
+    def list_search_pages(self, search_task_id: UUID) -> list[GoogleMapsSearchPage]:
+        return list(
+            self.session.scalars(
+                select(GoogleMapsSearchPage)
+                .where(GoogleMapsSearchPage.search_task_id == search_task_id)
+                .order_by(GoogleMapsSearchPage.page_number.asc())
+            ).all()
+        )
+
+    def reserve_business_atomically(
+        self,
+        *,
+        run_id: str,
+        country_code: str,
+        state_code: str,
+        category_id: str,
+        place_id: str,
+        cid: str | None,
+        task_id: UUID,
+        max_businesses: int | None,
+        scope_key: str = "global",
+        worker_id: str | None = None,
+    ) -> tuple[bool, GoogleMapsBusinessReservation | None]:
+        from sqlalchemy.exc import IntegrityError
+
+        existing = self.session.scalar(
+            select(GoogleMapsBusinessReservation).where(
+                GoogleMapsBusinessReservation.run_id == run_id,
+                GoogleMapsBusinessReservation.category_id == category_id,
+                GoogleMapsBusinessReservation.place_id == place_id,
+            )
+        )
+        if existing is not None:
+            return True, existing
+
+        is_pg = (
+            self.session.bind is not None
+            and self.session.bind.dialect.name == "postgresql"
+        )
+        budget_stmt = select(GoogleMapsRunBudget).where(
+            GoogleMapsRunBudget.run_id == run_id,
+            GoogleMapsRunBudget.scope_key == scope_key,
+        )
+        if is_pg:
+            budget_stmt = budget_stmt.with_for_update()
+
+        budget = self.session.scalar(budget_stmt)
+        if budget is None:
+            try:
+                with self.session.begin_nested():
+                    budget = GoogleMapsRunBudget(
+                        run_id=run_id,
+                        scope_key=scope_key,
+                        max_businesses=max_businesses,
+                        reserved_count=0,
+                    )
+                    self.session.add(budget)
+                    self.session.flush()
+            except IntegrityError:
+                budget = self.session.scalar(budget_stmt)
+
+        assert budget is not None
+        if max_businesses is not None and budget.max_businesses is None:
+            budget.max_businesses = max_businesses
+
+        effective_limit = (
+            max_businesses if max_businesses is not None else budget.max_businesses
+        )
+        if effective_limit is not None and budget.reserved_count >= effective_limit:
+            return False, None
+
+        try:
+            with self.session.begin_nested():
+                reservation = GoogleMapsBusinessReservation(
+                    run_id=run_id,
+                    country_code=country_code,
+                    state_code=state_code,
+                    category_id=category_id,
+                    place_id=place_id,
+                    cid=cid,
+                    task_id=task_id,
+                    worker_id=worker_id,
+                    status="reserved",
+                )
+                self.session.add(reservation)
+                budget.reserved_count += 1
+                self.session.flush()
+            return True, reservation
+        except IntegrityError:
+            existing = self.session.scalar(
+                select(GoogleMapsBusinessReservation).where(
+                    GoogleMapsBusinessReservation.run_id == run_id,
+                    GoogleMapsBusinessReservation.category_id == category_id,
+                    GoogleMapsBusinessReservation.place_id == place_id,
+                )
+            )
+            return (True, existing) if existing is not None else (False, None)
+
+    def update_reservation_status(
+        self,
+        *,
+        run_id: str,
+        category_id: str,
+        place_id: str,
+        status: str,
+        discovered_business_id: UUID | None = None,
+    ) -> GoogleMapsBusinessReservation | None:
+        res = self.session.scalar(
+            select(GoogleMapsBusinessReservation).where(
+                GoogleMapsBusinessReservation.run_id == run_id,
+                GoogleMapsBusinessReservation.category_id == category_id,
+                GoogleMapsBusinessReservation.place_id == place_id,
+            )
+        )
+        if res is None:
+            return None
+        res.status = status
+        if discovered_business_id is not None:
+            res.discovered_business_id = discovered_business_id
+        self.session.flush()
+        return res
+
+    def get_run_reservation_counters(self, run_id: str) -> dict[str, int]:
+        rows = self.session.execute(
+            select(
+                GoogleMapsBusinessReservation.status,
+                func.count(GoogleMapsBusinessReservation.id),
+            )
+            .where(GoogleMapsBusinessReservation.run_id == run_id)
+            .group_by(GoogleMapsBusinessReservation.status)
+        ).all()
+        by_status = {str(status): int(cnt) for status, cnt in rows}
+        unique_places = int(
+            self.session.scalar(
+                select(func.count(func.distinct(GoogleMapsBusinessReservation.place_id))).where(
+                    GoogleMapsBusinessReservation.run_id == run_id
+                )
+            )
+            or 0
+        )
+        return {
+            "total_reserved": sum(by_status.values()),
+            "unique_places": unique_places,
+            "reserved": by_status.get("reserved", 0),
+            "completed": by_status.get("completed", 0),
+            "partial": by_status.get("partial", 0),
+            "failed": by_status.get("failed", 0),
+            "exported": by_status.get("exported", 0),
+        }
+
+    def upsert_csv_export_ledger(
+        self,
+        *,
+        run_id: str,
+        discovered_business_id: UUID,
+        country_code: str,
+        state_code: str,
+        category_id: str,
+        csv_filename: str,
+        status: str,
+        row_count: int = 0,
+        file_path: str | None = None,
+        last_error: str | None = None,
+        exported_at: datetime | None = None,
+    ) -> GoogleMapsCsvExportLedger:
+        entry = self.session.scalar(
+            select(GoogleMapsCsvExportLedger).where(
+                GoogleMapsCsvExportLedger.discovered_business_id == discovered_business_id,
+                GoogleMapsCsvExportLedger.csv_filename == csv_filename,
+            )
+        )
+        if entry is None:
+            entry = GoogleMapsCsvExportLedger(
+                run_id=run_id,
+                discovered_business_id=discovered_business_id,
+                country_code=country_code,
+                state_code=state_code,
+                category_id=category_id,
+                csv_filename=csv_filename,
+                status=status,
+                row_count=row_count,
+                file_path=file_path,
+                last_error=last_error,
+                exported_at=exported_at,
+            )
+            self.session.add(entry)
+        else:
+            entry.status = status
+            entry.row_count = row_count
+            if file_path is not None:
+                entry.file_path = file_path
+            entry.last_error = last_error
+            if exported_at is not None:
+                entry.exported_at = exported_at
+        self.session.flush()
+        return entry
+
+    def list_incomplete_csv_exports(
+        self,
+        run_id: str,
+        *,
+        state_code: str | None = None,
+        category_id: str | None = None,
+    ) -> list[GoogleMapsDiscoveredBusiness]:
+        stmt = select(GoogleMapsDiscoveredBusiness).where(
+            GoogleMapsDiscoveredBusiness.run_id == run_id,
+            GoogleMapsDiscoveredBusiness.csv_export_status != "completed",
+        )
+        if state_code is not None:
+            stmt = stmt.where(GoogleMapsDiscoveredBusiness.state_code == state_code)
+        if category_id is not None:
+            stmt = stmt.where(GoogleMapsDiscoveredBusiness.category_id == category_id)
+        stmt = stmt.order_by(GoogleMapsDiscoveredBusiness.collected_at.asc())
+        return list(self.session.scalars(stmt).all())
+
+    def reconcile_csv_exports(self, run_id: str) -> dict[str, Any]:
+        total_businesses = int(
+            self.session.scalar(
+                select(func.count(GoogleMapsDiscoveredBusiness.id)).where(
+                    GoogleMapsDiscoveredBusiness.run_id == run_id
+                )
+            )
+            or 0
+        )
+        biz_csv_rows = self.session.execute(
+            select(
+                GoogleMapsDiscoveredBusiness.csv_export_status,
+                func.count(GoogleMapsDiscoveredBusiness.id),
+            )
+            .where(GoogleMapsDiscoveredBusiness.run_id == run_id)
+            .group_by(GoogleMapsDiscoveredBusiness.csv_export_status)
+        ).all()
+        biz_by_csv_status = {str(st): int(c) for st, c in biz_csv_rows}
+
+        ledger_rows = self.session.execute(
+            select(
+                GoogleMapsCsvExportLedger.csv_filename,
+                GoogleMapsCsvExportLedger.status,
+                func.count(GoogleMapsCsvExportLedger.id),
+                func.coalesce(func.sum(GoogleMapsCsvExportLedger.row_count), 0),
+            )
+            .where(GoogleMapsCsvExportLedger.run_id == run_id)
+            .group_by(
+                GoogleMapsCsvExportLedger.csv_filename,
+                GoogleMapsCsvExportLedger.status,
+            )
+        ).all()
+        files: dict[str, dict[str, int]] = {}
+        for fname, st, cnt, rows_sum in ledger_rows:
+            bucket = files.setdefault(str(fname), {"rows": 0})
+            bucket[str(st)] = int(cnt)
+            bucket["rows"] = int(bucket["rows"]) + int(rows_sum or 0)
+
+        return {
+            "run_id": run_id,
+            "total_businesses_in_db": total_businesses,
+            "exported_businesses": biz_by_csv_status.get("completed", 0),
+            "pending_businesses": biz_by_csv_status.get("pending", 0),
+            "failed_businesses": biz_by_csv_status.get("failed", 0),
+            "partial_businesses": biz_by_csv_status.get("partial", 0),
+            "files": files,
         }

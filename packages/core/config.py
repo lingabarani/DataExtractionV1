@@ -125,6 +125,9 @@ class PlatformSettings(BaseSettings):
         default=15.0, alias="GOOGLE_MAPS_REQUEST_TIMEOUT_SECONDS"
     )
     google_maps_max_concurrency: int = Field(default=3, alias="GOOGLE_MAPS_MAX_CONCURRENCY")
+    google_maps_max_playwright_sessions: int = Field(
+        default=1, alias="GOOGLE_MAPS_MAX_PLAYWRIGHT_SESSIONS"
+    )
     google_maps_rate_limit_rps: float = Field(default=2.0, alias="GOOGLE_MAPS_RATE_LIMIT_RPS")
     google_maps_max_retries: int = Field(default=2, alias="GOOGLE_MAPS_MAX_RETRIES")
     google_maps_max_subdivision_depth: int = Field(

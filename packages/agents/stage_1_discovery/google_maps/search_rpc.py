@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from packages.agents.stage_1_discovery.base_connector import (
     DiscoverySearchQuery,
@@ -145,6 +145,20 @@ def _extract_app_initialization_data(html: str) -> Any | None:
     return None
 
 
+def _unwrap_google_redirect_url(raw_url: str | None) -> str | None:
+    """Clean Google ``/url?q=...`` redirect wrappers into the actual target URL."""
+    if not raw_url:
+        return None
+    cleaned = raw_url.strip()
+    if cleaned.startswith("/url?") or cleaned.startswith("https://www.google.com/url?") or cleaned.startswith("http://www.google.com/url?"):
+        qs = parse_qs(urlparse(cleaned).query)
+        candidates = qs.get("q") or qs.get("url") or []
+        target = candidates[0] if candidates else None
+        if target and target.strip():
+            return target.strip()
+    return cleaned
+
+
 def _parse_single_rpc_entry(
     entry: Any,
     *,
@@ -209,11 +223,12 @@ def _parse_single_rpc_entry(
         lat = float(p[9][2]) if p[9][2] is not None else None
         lng = float(p[9][3]) if p[9][3] is not None else None
 
-    website = (
+    raw_website = (
         str(p[7][0]).strip()
         if len(p) > 7 and isinstance(p[7], list) and len(p[7]) > 0 and p[7][0] is not None
         else None
     )
+    website = _unwrap_google_redirect_url(raw_website)
 
     phone: str | None = None
     phone_e164: str | None = None
@@ -327,6 +342,8 @@ def parse_search_rpc_response(
             "zero_results": True,
             "raw_count": 0,
             "hit_result_threshold": False,
+            "has_more": False,
+            "pagination_status": "confirmed_end",
         }
 
     if not isinstance(results_container, list):
@@ -347,10 +364,18 @@ def parse_search_rpc_response(
     threshold = max(1, min(page_size, result_threshold))
     has_more = len(parsed_items) >= page_size and len(parsed_items) > 0
     next_cursor = f"rpc_offset:{offset + len(parsed_items)}" if has_more else None
+    if len(parsed_items) == 0:
+        pagination_status = "confirmed_end"
+    elif has_more:
+        pagination_status = "has_more"
+    else:
+        pagination_status = "uncertain_boundary"
     resp_meta = {
         "parser_version": GOOGLE_MAPS_RPC_PARSER_VERSION,
         "zero_results": len(parsed_items) == 0,
         "raw_count": len(parsed_items),
         "hit_result_threshold": len(parsed_items) >= threshold,
+        "has_more": has_more,
+        "pagination_status": pagination_status,
     }
     return parsed_items, next_cursor, resp_meta

@@ -20,6 +20,7 @@ from packages.agents.stage_1_discovery.google_maps.connector import (
     GOOGLE_MAPS_SOURCE_KEY,
     GoogleMapsConnector,
 )
+from packages.agents.stage_1_discovery.google_maps.csv_exporter import GoogleMapsCsvExporter
 from packages.agents.stage_1_discovery.google_maps.deep_extractor import (
     enrich_discovered_business_deep,
 )
@@ -438,6 +439,7 @@ async def test_orchestrator_auto_deep_extraction_and_api_profile_endpoint(tmp_pa
 
     connector = GoogleMapsConnector()
     raw_store = GoogleMapsRawStore(raw_root=tmp_path / "raw")
+    csv_exporter = GoogleMapsCsvExporter(output_root=tmp_path / "csv")
     settings = PlatformSettings(DEX_SKIP_DOTENV="true", GOOGLE_MAPS_MAX_CONCURRENCY=1)
     outcome = await execute_category_across_tiles(
         session,
@@ -456,6 +458,7 @@ async def test_orchestrator_auto_deep_extraction_and_api_profile_endpoint(tmp_pa
         strict_fixture_category=True,
         collect_deep_details=True,
         max_review_pages=5,
+        csv_exporter=csv_exporter,
     )
     assert outcome.businesses_discovered >= 1
     assert outcome.businesses_with_details >= 1

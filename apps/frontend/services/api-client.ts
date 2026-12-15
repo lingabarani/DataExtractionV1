@@ -228,6 +228,8 @@ export interface GoogleMapsStorageResponse {
     services?: string[];
     detail_extraction_status?: string;
     completeness_percent?: number;
+    csv_export_status?: string;
+    csv_exported_sections?: string[];
     reviews_collected?: number;
     services_collected?: number;
     photos_indexed?: number;
@@ -242,7 +244,45 @@ export interface GoogleMapsStorageResponse {
     photos_indexed: number;
     failed_extraction_tasks: number;
     blocked_requests: number;
+    csv_exports_completed?: number;
   };
+}
+
+export interface GoogleMapsTaxonomyImportResponse {
+  version_id: string | null;
+  version_label: string;
+  file_sha256: string;
+  already_imported: boolean;
+  total_rows: number;
+  main_categories_count: number;
+  general_rows_count: number;
+  subcategory_rows_count: number;
+  level3_rows_count: number;
+  active_rows_count: number;
+  inactive_rows_count: number;
+  warnings: string[];
+}
+
+export interface StartGoogleMapsRunRequest {
+  run_id?: string | null;
+  country_sequence?: string[];
+  state_codes_by_country?: Record<string, string[]>;
+  category_ids?: string[];
+  include_subcategories?: boolean;
+  max_businesses?: number | null;
+  mode?: string;
+  taxonomy_version_id?: string | null;
+  enable_playwright_fallback?: boolean;
+  write_csv?: boolean;
+}
+
+export interface StartGoogleMapsRunResponse {
+  run_id: string;
+  workflow_id: string;
+  task_queue: string;
+  status: string;
+  taxonomy_version_id: string | null;
+  message: string;
 }
 
 export interface GoogleMapsBusinessFullProfile {
@@ -305,6 +345,8 @@ export interface GoogleMapsBusinessFullProfile {
   related_businesses: Array<Record<string, unknown>>;
   detail_extraction_status: string;
   completeness_percent: number;
+  csv_export_status?: string;
+  csv_exported_sections?: string[];
   section_statuses: Record<string, string>;
   extraction_metrics: Record<string, unknown>;
   raw_observation_id: string;
@@ -387,6 +429,38 @@ export interface GoogleMapsBusinessFullProfile {
 
 export interface GoogleMapsRunProgressResponse {
   run_id: string;
+  search_coverage?: {
+    total_tasks: number;
+    completed_tasks: number;
+    zero_result_tasks: number;
+    coverage_uncertain_tasks: number;
+    max_depth_reached_tasks: number;
+    failed_tasks: number;
+    blocked_tasks: number;
+    pending_tasks: number;
+    subdivided_tasks: number;
+    pages_fetched: number;
+    search_coverage_percent: number;
+  } | null;
+  extraction_completeness?: {
+    total_businesses: number;
+    unique_places: number;
+    completed_businesses: number;
+    partial_businesses: number;
+    failed_businesses: number;
+    blocked_businesses: number;
+    pending_businesses: number;
+    avg_completeness_percent: number;
+    reviews_collected: number;
+  } | null;
+  storage_completeness?: {
+    total_businesses_in_db: number;
+    csv_exported_businesses: number;
+    csv_pending_businesses: number;
+    csv_failed_businesses: number;
+    storage_completeness_percent: number;
+    csv_files: Record<string, Record<string, number>>;
+  } | null;
   countries: Array<{
     country_code: string;
     country_name: string;
@@ -745,5 +819,46 @@ export const apiClient = {
       `${getApiV1BaseUrl()}/google-maps/businesses/${encodeURIComponent(businessId)}`,
     );
     return parseJsonOrThrow<GoogleMapsBusinessFullProfile>(resp);
+  },
+
+  async uploadGoogleMapsTaxonomy(
+    file: File,
+    versionLabel?: string,
+  ): Promise<GoogleMapsTaxonomyImportResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (versionLabel && versionLabel.trim()) {
+      formData.append("version_label", versionLabel.trim());
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const resp = await fetch(
+        `${getApiV1BaseUrl()}/google-maps/taxonomy/upload`,
+        {
+          method: "POST",
+          body: formData,
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        },
+      );
+      return parseJsonOrThrow<GoogleMapsTaxonomyImportResponse>(resp);
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
+  async startGoogleMapsRun(
+    payload: StartGoogleMapsRunRequest,
+  ): Promise<StartGoogleMapsRunResponse> {
+    const resp = await fetchWithTimeout(
+      `${getApiV1BaseUrl()}/google-maps/runs`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        timeoutMs: 15000,
+      },
+    );
+    return parseJsonOrThrow<StartGoogleMapsRunResponse>(resp);
   },
 };

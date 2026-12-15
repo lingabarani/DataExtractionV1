@@ -136,6 +136,8 @@ class GoogleMapsGeoTile(Base, TimestampMixin):
     boundary_method: Mapped[str] = mapped_column(
         String(40), nullable=False, default="polygon_grid"
     )
+    clipped_area_ratio: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    polygon_wkt: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(_JSONType, nullable=False, default=dict)
 
 
@@ -172,6 +174,15 @@ class GoogleMapsScrapeTask(Base, TimestampMixin):
         ),
         nullable=True,
     )
+    taxonomy_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            f"{DatabaseDomain.SOURCE_REGISTRY.value}.taxonomy_versions.id",
+            name="fk_gm_task_tax_version_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
     geo_tile_uuid: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey(
@@ -192,7 +203,11 @@ class GoogleMapsScrapeTask(Base, TimestampMixin):
     tile_id: Mapped[str] = mapped_column(String(80), nullable=False)
     search_query: Mapped[str] = mapped_column(String(350), nullable=False)
     search_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    pagination_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    coverage_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    subdivision_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
     pages_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     records_discovered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     zero_result_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -346,6 +361,12 @@ class GoogleMapsDiscoveredBusiness(Base, TimestampMixin):
         nullable=True,
     )
     extracted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    csv_export_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="pending"
+    )
+    csv_exported_sections_json: Mapped[list[str]] = mapped_column(
+        _JSONType, nullable=False, default=list
+    )
     collected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -679,6 +700,7 @@ class GoogleMapsSectionCheckpoint(Base, TimestampMixin):
     place_id: Mapped[str] = mapped_column(String(255), nullable=False)
     section_name: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    partial_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     available_records: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     collected_records: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     pages_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -689,3 +711,130 @@ class GoogleMapsSectionCheckpoint(Base, TimestampMixin):
     last_collected_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class GoogleMapsSearchPage(Base, TimestampMixin):
+    """Per-page search pagination ledger for Google Maps tile/category searches."""
+
+    __tablename__ = "gmaps_search_pages"
+    __table_args__ = (
+        UniqueConstraint("search_task_id", "page_number", name="uq_gm_search_page_task_num"),
+        Index("ix_gm_search_page_run_tile_cat", "run_id", "tile_id", "category_id"),
+        {"schema": DatabaseDomain.RAW_EXTRACTION.value},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    search_task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            f"{DatabaseDomain.RAW_EXTRACTION.value}.gmaps_scrape_tasks.id",
+            name="fk_gm_search_page_task_id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
+    raw_observation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            f"{DatabaseDomain.RAW_EXTRACTION.value}.raw_observations.id",
+            name="fk_gm_search_page_raw_obs_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+    run_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    tile_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    category_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    offset_or_cursor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    requested_count: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    returned_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    http_status: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
+    response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pagination_status: Mapped[str] = mapped_column(String(32), nullable=False, default="confirmed_end")
+    has_more: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    collected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+
+class GoogleMapsRunBudget(Base, TimestampMixin):
+    """Transactional DB-backed budget counter for atomic cross-worker business reservation."""
+
+    __tablename__ = "gmaps_run_budgets"
+    __table_args__ = (
+        UniqueConstraint("run_id", "scope_key", name="uq_gm_budget_run_scope"),
+        {"schema": DatabaseDomain.RAW_EXTRACTION.value},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    scope_key: Mapped[str] = mapped_column(String(120), nullable=False, default="global")
+    max_businesses: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reserved_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class GoogleMapsBusinessReservation(Base, TimestampMixin):
+    """Atomic, idempotent per-business extraction reservation across concurrent workers."""
+
+    __tablename__ = "gmaps_business_reservations"
+    __table_args__ = (
+        UniqueConstraint("run_id", "category_id", "place_id", name="uq_gm_res_run_cat_place"),
+        Index("ix_gm_res_run_status", "run_id", "status"),
+        {"schema": DatabaseDomain.RAW_EXTRACTION.value},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    country_code: Mapped[str] = mapped_column(String(8), nullable=False)
+    state_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    category_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    place_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    cid: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            f"{DatabaseDomain.RAW_EXTRACTION.value}.gmaps_scrape_tasks.id",
+            name="fk_gm_res_task_id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
+    discovered_business_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    worker_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="reserved")
+
+
+class GoogleMapsCsvExportLedger(Base, TimestampMixin):
+    """Recoverable per-file CSV export ledger and reconciliation state."""
+
+    __tablename__ = "gmaps_csv_export_ledger"
+    __table_args__ = (
+        UniqueConstraint("discovered_business_id", "csv_filename", name="uq_gm_csv_ledger_biz_file"),
+        Index("ix_gm_csv_ledger_run_cat", "run_id", "country_code", "state_code", "category_id"),
+        {"schema": DatabaseDomain.RAW_EXTRACTION.value},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    discovered_business_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            f"{DatabaseDomain.RAW_EXTRACTION.value}.gmaps_discovered_businesses.id",
+            name="fk_gm_csv_ledger_biz_id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
+    country_code: Mapped[str] = mapped_column(String(8), nullable=False)
+    state_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    category_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    csv_filename: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

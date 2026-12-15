@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from packages.agents.stage_1_discovery.base_connector import (
@@ -17,21 +19,24 @@ from packages.agents.stage_1_discovery.base_connector import (
     DiscoveryPageResult,
     DiscoverySearchQuery,
     GeoSearchArea,
+    RawListingRecord,
     SourceChannel,
 )
 from packages.agents.stage_1_discovery.google_maps.connector import (
     GOOGLE_MAPS_SOURCE_KEY,
     GoogleMapsConnector,
 )
+from packages.agents.stage_1_discovery.google_maps.csv_exporter import GoogleMapsCsvExporter
 from packages.agents.stage_1_discovery.google_maps.deep_extractor import (
     enrich_discovered_business_deep,
 )
 from packages.agents.stage_1_discovery.google_maps.geography import (
     GeneratedGeoTile,
     list_states_for_country,
-    prepare_and_persist_state_tiles,
+    load_persisted_state_tiles,
     resolve_state_boundary,
     subdivide_geo_tile,
+    validate_category_coverage,
 )
 from packages.agents.stage_1_discovery.google_maps.parser import GoogleMapsParseError
 from packages.agents.stage_1_discovery.google_maps.storage import GoogleMapsRawStore
@@ -84,6 +89,7 @@ class CategoryExecutionOutcome:
     reviews_collected: int = 0
     services_collected: int = 0
     photos_indexed: int = 0
+    csv_rows_written: int = 0
 
 
 @dataclass(frozen=True)
@@ -103,6 +109,7 @@ class OrchestratedRunSummary:
     total_reviews_collected: int = 0
     total_services_collected: int = 0
     total_photos_indexed: int = 0
+    total_csv_rows_written: int = 0
 
 
 def _build_task_key(
@@ -116,6 +123,84 @@ def _build_task_key(
 ) -> str:
     l3_seg = level_3_id or "L2"
     return f"{country_code}:{state_code}:{category_id}:{subcategory_id}:{l3_seg}:{tile_id}"
+
+
+def _persist_single_discovered_business(
+    session: Session,
+    *,
+    source_id: UUID,
+    source_key: str,
+    run_id: str,
+    task: GoogleMapsScrapeTask,
+    target: TaxonomySearchTarget,
+    rec: RawListingRecord,
+    repo: GoogleMapsStage1Repository,
+    audit: AuditProvenanceRepository,
+) -> tuple[GoogleMapsDiscoveredBusiness, bool] | None:
+    raw_obs = session.scalar(
+        select(RawObservation)
+        .where(
+            RawObservation.source_key == source_key,
+            RawObservation.external_record_id == rec.external_record_id,
+        )
+        .order_by(RawObservation.collected_at.desc())
+        .limit(1)
+    )
+    if raw_obs is None:
+        return None
+
+    ext = rec.extracted_fields
+    biz_row, created = repo.upsert_discovered_business(
+        raw_observation_id=raw_obs.id,
+        task_id=task.id,
+        taxonomy_entry_id=target.entry_id,
+        source_id=source_id,
+        run_id=run_id,
+        country_code=task.country_code,
+        state_code=task.state_code,
+        state_name=task.state_name,
+        category_id=task.category_id,
+        category_name=task.category_name,
+        subcategory_id=task.subcategory_id,
+        subcategory_name=task.subcategory_name,
+        level_3_id=task.level_3_id,
+        tile_id=task.tile_id,
+        place_id=str(ext.get("place_id") or rec.external_record_id),
+        cid=ext.get("cid"),
+        ftid=ext.get("ftid"),
+        business_name=str(ext.get("business_name") or "Unknown Business"),
+        primary_category=ext.get("primary_category") or ext.get("category"),
+        additional_categories=list(ext.get("additional_categories") or []),
+        address=ext.get("address"),
+        city=ext.get("city"),
+        postal_code=ext.get("postal_code"),
+        latitude=float(ext["latitude"]) if ext.get("latitude") is not None else None,
+        longitude=float(ext["longitude"]) if ext.get("longitude") is not None else None,
+        phone=ext.get("phone"),
+        international_phone=ext.get("international_phone"),
+        website=ext.get("website"),
+        listing_url=ext.get("listing_url"),
+        rating=float(ext["rating"]) if ext.get("rating") is not None else None,
+        review_count=int(ext["review_count"]) if ext.get("review_count") is not None else None,
+        business_status=ext.get("business_status"),
+        description=ext.get("description"),
+        opening_hours=ext.get("opening_hours"),
+        price_info=ext.get("price_info"),
+        services=list(ext.get("services") or []),
+        attributes=dict(ext.get("attributes") or {}),
+        metadata=dict(ext.get("metadata") or {}),
+    )
+    if created:
+        audit.record_provenance(
+            entity_type="google_maps_business",
+            entity_id=str(biz_row.id),
+            field_name="raw_extraction",
+            source_key=source_key,
+            observation_id=raw_obs.id,
+            extraction_version="1.1.0",
+            confidence=1.0,
+        )
+    return biz_row, created
 
 
 def _persist_page_businesses(
@@ -143,70 +228,22 @@ def _persist_page_businesses(
     biz_rows: list[GoogleMapsDiscoveredBusiness] = []
 
     for rec in page.records:
-        raw_obs = session.scalar(
-            select(RawObservation)
-            .where(
-                RawObservation.source_key == source_key,
-                RawObservation.external_record_id == rec.external_record_id,
-            )
-            .order_by(RawObservation.collected_at.desc())
-            .limit(1)
-        )
-        if raw_obs is None:
-            continue
-
-        ext = rec.extracted_fields
-        biz_row, created = repo.upsert_discovered_business(
-            raw_observation_id=raw_obs.id,
-            task_id=task.id,
-            taxonomy_entry_id=target.entry_id,
+        out = _persist_single_discovered_business(
+            session,
             source_id=source_id,
+            source_key=source_key,
             run_id=run_id,
-            country_code=task.country_code,
-            state_code=task.state_code,
-            state_name=task.state_name,
-            category_id=task.category_id,
-            category_name=task.category_name,
-            subcategory_id=task.subcategory_id,
-            subcategory_name=task.subcategory_name,
-            level_3_id=task.level_3_id,
-            tile_id=task.tile_id,
-            place_id=str(ext.get("place_id") or rec.external_record_id),
-            cid=ext.get("cid"),
-            ftid=ext.get("ftid"),
-            business_name=str(ext.get("business_name") or "Unknown Business"),
-            primary_category=ext.get("primary_category") or ext.get("category"),
-            additional_categories=list(ext.get("additional_categories") or []),
-            address=ext.get("address"),
-            city=ext.get("city"),
-            postal_code=ext.get("postal_code"),
-            latitude=float(ext["latitude"]) if ext.get("latitude") is not None else None,
-            longitude=float(ext["longitude"]) if ext.get("longitude") is not None else None,
-            phone=ext.get("phone"),
-            international_phone=ext.get("international_phone"),
-            website=ext.get("website"),
-            listing_url=ext.get("listing_url"),
-            rating=float(ext["rating"]) if ext.get("rating") is not None else None,
-            review_count=int(ext["review_count"]) if ext.get("review_count") is not None else None,
-            business_status=ext.get("business_status"),
-            description=ext.get("description"),
-            opening_hours=ext.get("opening_hours"),
-            price_info=ext.get("price_info"),
-            services=list(ext.get("services") or []),
-            attributes=dict(ext.get("attributes") or {}),
-            metadata=dict(ext.get("metadata") or {}),
+            task=task,
+            target=target,
+            rec=rec,
+            repo=repo,
+            audit=audit,
         )
+        if out is None:
+            continue
+        biz_row, created = out
         if created:
             biz_created += 1
-            audit.record_provenance(
-                entity_type="google_maps_business",
-                entity_id=str(biz_row.id),
-                field_name="raw_extraction",
-                source_key=source_key,
-                observation_id=raw_obs.id,
-                extraction_version="1.1.0",
-                confidence=1.0,
-            )
         biz_rows.append(biz_row)
 
     return biz_created, persisted.inserted_count, biz_rows
@@ -237,6 +274,11 @@ async def execute_category_across_tiles(
     strict_fixture_category: bool = True,
     collect_deep_details: bool = True,
     max_review_pages: int = 10,
+    taxonomy_version_id: UUID | None = None,
+    max_businesses: int | None = None,
+    enable_playwright_fallback: bool = True,
+    write_csv: bool = True,
+    csv_exporter: GoogleMapsCsvExporter | None = None,
     stop_check: Callable[[], bool] | None = None,
     heartbeat_cb: Callable[..., None] | None = None,
     session_factory: sessionmaker[Session] | None = None,
@@ -245,6 +287,9 @@ async def execute_category_across_tiles(
     repo = GoogleMapsStage1Repository(session)
     cp_service = StageCheckpointService(session)
     dlq = DeadLetterRepository(session)
+    active_csv_exporter = (
+        csv_exporter if csv_exporter is not None else (GoogleMapsCsvExporter() if write_csv else None)
+    )
 
     effective_concurrency = max(
         1,
@@ -269,6 +314,7 @@ async def execute_category_across_tiles(
 
     # Create or load durable checkpoint tasks for every (target, tile) in this category
     work_items: list[tuple[GoogleMapsScrapeTask, TaxonomySearchTarget, GeneratedGeoTile]] = []
+    resume_incomplete_items: list[tuple[GoogleMapsScrapeTask, list[GoogleMapsDiscoveredBusiness]]] = []
     skipped_resumed = 0
 
     for target in category_group.targets:
@@ -292,6 +338,7 @@ async def execute_category_across_tiles(
                 task_key=t_key,
                 source_id=source_id,
                 taxonomy_entry_id=target.entry_id,
+                taxonomy_version_id=taxonomy_version_id,
                 geo_tile_uuid=tile_row.id if tile_row is not None else None,
                 country_code=country_code,
                 state_code=state_code,
@@ -306,8 +353,17 @@ async def execute_category_across_tiles(
                 search_language=lang,
             )
             if task.status in {"completed", "completed_zero_results", "limit_reached"}:
+                if collect_deep_details or write_csv:
+                    unfinished = repo.list_incomplete_businesses_for_task(task.id)
+                    if unfinished:
+                        resume_incomplete_items.append((task, unfinished))
+                        continue
                 skipped_resumed += 1
                 continue
+            if collect_deep_details or write_csv:
+                unfinished = repo.list_incomplete_businesses_for_task(task.id)
+                if unfinished:
+                    resume_incomplete_items.append((task, unfinished))
             work_items.append((task, target, geo_tile))
 
     # Rehydrate any non-terminal child tile tasks created during prior adaptive subdivision
@@ -330,6 +386,11 @@ async def execute_category_across_tiles(
         if ex_task.tile_id in root_tile_ids or ex_task.id in known_task_ids:
             continue
         if ex_task.status in {"completed", "completed_zero_results", "limit_reached"}:
+            if (collect_deep_details or write_csv) and ex_task.records_discovered > 0:
+                unfinished = repo.list_incomplete_businesses_for_task(ex_task.id)
+                if unfinished:
+                    resume_incomplete_items.append((ex_task, unfinished))
+                    continue
             skipped_resumed += 1
             continue
         matched_target = target_by_id.get((ex_task.subcategory_id, ex_task.level_3_id))
@@ -367,18 +428,35 @@ async def execute_category_across_tiles(
     sem = asyncio.Semaphore(effective_concurrency)
     db_lock = asyncio.Lock()
 
-    total_tasks_seen = len(work_items) + skipped_resumed
+    existing_cat_biz = int(
+        session.scalar(
+            select(func.count())
+            .select_from(GoogleMapsDiscoveredBusiness)
+            .where(
+                GoogleMapsDiscoveredBusiness.run_id == run_id,
+                GoogleMapsDiscoveredBusiness.country_code == country_code,
+                GoogleMapsDiscoveredBusiness.state_code == state_code,
+                GoogleMapsDiscoveredBusiness.category_id == category_group.category_id,
+            )
+        )
+        or 0
+    )
+
+    total_tasks_seen = len(work_items) + len(resume_incomplete_items) + skipped_resumed
     completed_cnt = 0
     zero_res_cnt = 0
     limit_reached_cnt = 0
     failed_cnt = 0
     biz_cnt = 0
+    reserved_biz_cnt = existing_cat_biz
     raw_cnt = 0
     deep_details_cnt = 0
     deep_reviews_cnt = 0
     deep_services_cnt = 0
     deep_photos_cnt = 0
+    csv_rows_cnt = 0
     cancelled_flag = False
+    budget_reached_flag = False
 
     async def _run_one_task(
         task: GoogleMapsScrapeTask,
@@ -386,7 +464,7 @@ async def execute_category_across_tiles(
         geo_tile: GeneratedGeoTile,
         next_wave: list[tuple[GoogleMapsScrapeTask, TaxonomySearchTarget, GeneratedGeoTile]],
     ) -> None:
-        nonlocal total_tasks_seen, completed_cnt, zero_res_cnt, limit_reached_cnt, failed_cnt, biz_cnt, raw_cnt, deep_details_cnt, deep_reviews_cnt, deep_services_cnt, deep_photos_cnt, skipped_resumed, cancelled_flag
+        nonlocal total_tasks_seen, completed_cnt, zero_res_cnt, limit_reached_cnt, failed_cnt, biz_cnt, reserved_biz_cnt, raw_cnt, deep_details_cnt, deep_reviews_cnt, deep_services_cnt, deep_photos_cnt, csv_rows_cnt, skipped_resumed, cancelled_flag, budget_reached_flag
 
         if stop_check is not None and stop_check():
             async with db_lock:
@@ -395,16 +473,35 @@ async def execute_category_across_tiles(
                 session.commit()
             return
 
+        if max_businesses is not None and reserved_biz_cnt >= max_businesses:
+            budget_reached_flag = True
+            return
+
         async with sem:
+            if max_businesses is not None and reserved_biz_cnt >= max_businesses:
+                budget_reached_flag = True
+                return
             cursor: str | None = task.cursor_token
             pages_fetched = task.pages_fetched
             task_biz = task.records_discovered
             retries = task.retry_count
             last_meta: dict[str, Any] = {}
             threshold_hit_any = False
+            last_pagination_status = task.pagination_status or "pending"
 
             async with db_lock:
-                repo.mark_task_status(task, status="running", cursor_token=cursor)
+                last_page_row = repo.get_last_search_page(task.id)
+                if last_page_row is not None and last_page_row.page_number > pages_fetched:
+                    pages_fetched = last_page_row.page_number
+                    if last_page_row.has_more and last_page_row.offset_or_cursor:
+                        cursor = last_page_row.offset_or_cursor
+                repo.mark_task_status(
+                    task,
+                    status="searching",
+                    cursor_token=cursor,
+                    pagination_status="searching",
+                    coverage_status="searching",
+                )
                 session.commit()
 
             while True:
@@ -491,14 +588,16 @@ async def execute_category_across_tiles(
                         continue
 
                     async with db_lock:
+                        term_status = "blocked" if isinstance(r_exc, BlockedAccessError) else "failed"
                         repo.mark_task_status(
                             task,
-                            status="failed",
+                            status=term_status,
                             pages_fetched=pages_fetched,
                             records_discovered=task_biz,
                             retry_count=retries,
                             error_type=type(r_exc).__name__,
                             last_error=redact_text(str(r_exc)),
+                            coverage_status=term_status,
                         )
                         dlq.record_failure(
                             stage_name="stage_1_discovery",
@@ -514,20 +613,84 @@ async def execute_category_across_tiles(
                     return
 
                 async with db_lock:
-                    created_biz, inserted_raw, page_businesses = _persist_page_businesses(
+                    raw_res = raw_store.persist_page(
                         session,
-                        raw_store=raw_store,
                         source_id=source_id,
                         source_key=source_key,
                         run_id=run_id,
-                        task=task,
-                        target=target,
                         page=page,
-                        repo=repo,
                     )
+                    inserted_raw = raw_res.inserted_count
+                    raw_obs_id: UUID | None = None
+                    if page.records:
+                        first_ext_id = str(page.records[0].external_record_id)
+                        raw_obs_id = session.scalar(
+                            select(RawObservation.id)
+                            .where(
+                                RawObservation.source_id == source_id,
+                                RawObservation.run_id == run_id,
+                                RawObservation.external_record_id == first_ext_id,
+                            )
+                            .limit(1)
+                        )
+                    resp_sha256 = hashlib.sha256(
+                        json.dumps(page.raw_response_payload, sort_keys=True, default=str).encode("utf-8")
+                    ).hexdigest()
+                    page_num = pages_fetched + 1
+                    last_pagination_status = str(
+                        page.metadata.get("pagination_status")
+                        or (
+                            "confirmed_end"
+                            if len(page.records) == 0
+                            else ("has_more" if page.has_more else "uncertain_boundary")
+                        )
+                    )
+                    repo.record_search_page(
+                        search_task_id=task.id,
+                        run_id=run_id,
+                        tile_id=geo_tile.tile_id,
+                        category_id=category_group.category_id,
+                        page_number=page_num,
+                        offset_or_cursor=cursor,
+                        requested_count=page_size,
+                        returned_count=len(page.records),
+                        http_status=200,
+                        response_sha256=resp_sha256,
+                        pagination_status=last_pagination_status,
+                        has_more=page.has_more,
+                        raw_observation_id=raw_obs_id,
+                    )
+
+                    selected_records: list[RawListingRecord] = []
+                    for rec in page.records:
+                        rec_pid = str(
+                            rec.extracted_fields.get("place_id") or rec.external_record_id
+                        )
+                        rec_cid = rec.extracted_fields.get("cid")
+                        reserved_ok, _res_row = repo.reserve_business_atomically(
+                            run_id=run_id,
+                            country_code=country_code,
+                            state_code=state_code,
+                            category_id=category_group.category_id,
+                            place_id=rec_pid,
+                            cid=str(rec_cid) if rec_cid else None,
+                            task_id=task.id,
+                            max_businesses=max_businesses,
+                            scope_key="global",
+                            worker_id=f"{country_code}-{state_code}:{geo_tile.tile_id}",
+                        )
+                        if not reserved_ok:
+                            budget_reached_flag = True
+                            break
+                        selected_records.append(rec)
+
+                    if max_businesses is not None:
+                        counters = repo.get_run_reservation_counters(run_id)
+                        reserved_biz_cnt = counters["total_reserved"]
+                        if reserved_biz_cnt >= max_businesses:
+                            budget_reached_flag = True
+
                     pages_fetched += 1
-                    task_biz += created_biz
-                    biz_cnt += created_biz
                     raw_cnt += inserted_raw
                     if page.metadata.get("hit_result_threshold") or len(page.records) >= effective_threshold:
                         threshold_hit_any = True
@@ -539,7 +702,131 @@ async def execute_category_across_tiles(
                         "pages_fetched": pages_fetched,
                         **page.metadata,
                     }
+                    if page.has_more and not budget_reached_flag:
+                        repo.mark_task_status(
+                            task,
+                            status="pagination_pending",
+                            pages_fetched=pages_fetched,
+                            records_discovered=task_biz,
+                            cursor_token=cursor,
+                            pagination_status=last_pagination_status,
+                        )
+                    session.commit()
 
+                # Option A: process each discovered business COMPLETELY before moving to next business in this tile
+                audit = AuditProvenanceRepository(session)
+                for rec in selected_records:
+                    if stop_check is not None and stop_check():
+                        async with db_lock:
+                            cancelled_flag = True
+                        break
+                    async with db_lock:
+                        single = _persist_single_discovered_business(
+                            session,
+                            source_id=source_id,
+                            source_key=source_key,
+                            run_id=run_id,
+                            task=task,
+                            target=target,
+                            rec=rec,
+                            repo=repo,
+                            audit=audit,
+                        )
+                        if single is None:
+                            continue
+                        biz_row, created = single
+                        if created:
+                            task_biz += 1
+                            biz_cnt += 1
+                        session.commit()
+
+                    if active_csv_exporter is not None:
+                        csv_rows_cnt += await active_csv_exporter.export_discovery_row(biz_row)
+
+                    if heartbeat_cb is not None:
+                        heartbeat_cb(
+                            SourceChannel.GOOGLE_MAPS.value,
+                            step=f"{country_code}-{state_code}:{target.category_id}:{geo_tile.tile_id}",
+                            processed=biz_cnt,
+                            total=max(1, max_businesses or total_tasks_seen),
+                        )
+
+                    if collect_deep_details:
+                        deep_out = await enrich_discovered_business_deep(
+                            session,
+                            business=biz_row,
+                            connector=connector,
+                            raw_store=raw_store,
+                            settings=settings,
+                            mode=mode,
+                            max_review_pages=max_review_pages,
+                            max_retries=effective_retries,
+                            enable_playwright_fallback=enable_playwright_fallback,
+                            csv_exporter=active_csv_exporter,
+                            db_lock=db_lock,
+                        )
+                        async with db_lock:
+                            if deep_out.detail_status in {"completed", "partial"}:
+                                deep_details_cnt += 1
+                            deep_reviews_cnt += deep_out.reviews_inserted
+                            deep_services_cnt += deep_out.services_count
+                            deep_photos_cnt += deep_out.photos_count
+                            csv_rows_cnt += deep_out.csv_rows_written
+                            res_status = (
+                                "exported"
+                                if biz_row.csv_export_status == "completed"
+                                else deep_out.detail_status
+                            )
+                            repo.update_reservation_status(
+                                run_id=run_id,
+                                category_id=category_group.category_id,
+                                place_id=biz_row.place_id,
+                                status=res_status,
+                                discovered_business_id=biz_row.id,
+                            )
+                            session.commit()
+                        if heartbeat_cb is not None:
+                            heartbeat_cb(
+                                SourceChannel.GOOGLE_MAPS.value,
+                                step=f"{country_code}-{state_code}:{target.category_id}:{geo_tile.tile_id}",
+                                processed=biz_cnt,
+                                total=max(1, max_businesses or total_tasks_seen),
+                            )
+                    elif active_csv_exporter is not None:
+                        async with db_lock:
+                            repo.upsert_csv_export_ledger(
+                                run_id=run_id,
+                                discovered_business_id=biz_row.id,
+                                country_code=country_code,
+                                state_code=state_code,
+                                category_id=category_group.category_id,
+                                csv_filename="businesses.csv",
+                                status="completed",
+                                row_count=1,
+                                file_path=str(
+                                    active_csv_exporter.category_dir(
+                                        country_code=country_code,
+                                        state_code=state_code,
+                                        category_id=category_group.category_id,
+                                    )
+                                    / "businesses.csv"
+                                ),
+                            )
+                            repo.mark_csv_exported(
+                                biz_row,
+                                status="completed",
+                                sections=["businesses"],
+                            )
+                            repo.update_reservation_status(
+                                run_id=run_id,
+                                category_id=category_group.category_id,
+                                place_id=biz_row.place_id,
+                                status="exported",
+                                discovered_business_id=biz_row.id,
+                            )
+                            session.commit()
+
+                async with db_lock:
                     cp_service.save_progress(
                         source_key=source_key,
                         source_channel=SourceChannel.GOOGLE_MAPS.value,
@@ -553,26 +840,6 @@ async def execute_category_across_tiles(
                     )
                     session.commit()
 
-                if collect_deep_details and page_businesses:
-                    for biz_row in page_businesses:
-                        deep_out = await enrich_discovered_business_deep(
-                            session,
-                            business=biz_row,
-                            connector=connector,
-                            raw_store=raw_store,
-                            settings=settings,
-                            mode=mode,
-                            max_review_pages=max_review_pages,
-                            max_retries=effective_retries,
-                            db_lock=db_lock,
-                        )
-                        async with db_lock:
-                            if deep_out.detail_status in {"completed", "partial"}:
-                                deep_details_cnt += 1
-                            deep_reviews_cnt += deep_out.reviews_inserted
-                            deep_services_cnt += deep_out.services_count
-                            deep_photos_cnt += deep_out.photos_count
-
                 if heartbeat_cb is not None:
                     heartbeat_cb(
                         SourceChannel.GOOGLE_MAPS.value,
@@ -581,30 +848,56 @@ async def execute_category_across_tiles(
                         total=max(1, total_tasks_seen),
                     )
 
-                if not page.has_more or pages_fetched >= max_pages_per_task:
+                if (
+                    cancelled_flag
+                    or budget_reached_flag
+                    or not page.has_more
+                    or pages_fetched >= max_pages_per_task
+                ):
                     break
 
             async with db_lock:
                 is_zero = task_biz == 0
                 needs_subdivision = (
                     not is_zero
+                    and not budget_reached_flag
                     and (threshold_hit_any or task_biz >= effective_threshold)
                 )
+                subdivision_reason: str | None = None
                 if is_zero:
                     final_status = "completed_zero_results"
+                    coverage_status = "completed"
+                    last_pagination_status = "confirmed_end"
                     zero_res_cnt += 1
                 elif needs_subdivision and geo_tile.depth >= effective_max_depth:
                     final_status = "limit_reached"
+                    coverage_status = "max_depth_reached"
+                    subdivision_reason = "max_depth_reached"
                     last_meta["limit_reached"] = True
                     limit_reached_cnt += 1
+                elif needs_subdivision and geo_tile.depth < effective_max_depth:
+                    final_status = "completed"
+                    coverage_status = "children_processing"
+                    subdivision_reason = (
+                        "result_threshold_reached"
+                        if threshold_hit_any
+                        else "task_biz_threshold_reached"
+                    )
+                    completed_cnt += 1
+                elif last_pagination_status == "uncertain_boundary":
+                    final_status = "completed"
+                    coverage_status = "coverage_uncertain"
+                    completed_cnt += 1
                 else:
                     final_status = "completed"
+                    coverage_status = "completed"
                     completed_cnt += 1
 
                 if needs_subdivision and geo_tile.depth < effective_max_depth:
                     child_tiles = subdivide_geo_tile(geo_tile)
                     last_meta["subdivided"] = True
                     last_meta["child_tiles_count"] = len(child_tiles)
+                    last_meta["subdivision_reason"] = subdivision_reason
                     for child in child_tiles:
                         c_row = repo.upsert_geo_tile(
                             tile_id=child.tile_id,
@@ -622,6 +915,8 @@ async def execute_category_across_tiles(
                             radius_km=child.radius_km,
                             overlap_km=child.overlap_km,
                             boundary_method="adaptive_quadtree",
+                            clipped_area_ratio=child.clipped_area_ratio,
+                            polygon_wkt=child.polygon_wkt,
                             metadata_json={
                                 "parent_tile_id": child.parent_tile_id,
                                 "depth": child.depth,
@@ -640,7 +935,9 @@ async def execute_category_across_tiles(
                             task_key=c_key,
                             source_id=source_id,
                             taxonomy_entry_id=target.entry_id,
+                            taxonomy_version_id=taxonomy_version_id,
                             geo_tile_uuid=c_row.id,
+                            parent_task_id=task.id,
                             country_code=country_code,
                             state_code=state_code,
                             state_name=state_name,
@@ -669,6 +966,9 @@ async def execute_category_across_tiles(
                     retry_count=retries,
                     cursor_token=None,
                     response_metadata_json=last_meta,
+                    pagination_status=last_pagination_status,
+                    coverage_status=coverage_status,
+                    subdivision_reason=subdivision_reason,
                 )
                 cp_service.mark_completed(
                     source_key=source_key,
@@ -682,13 +982,66 @@ async def execute_category_across_tiles(
                 )
                 session.commit()
 
+    # Resume incomplete business deep sections / CSV exports even when parent tile tasks already finished
+    for _res_task, unfinished_businesses in resume_incomplete_items:
+        for u_biz in unfinished_businesses:
+            if stop_check is not None and stop_check():
+                cancelled_flag = True
+                break
+            if collect_deep_details:
+                if heartbeat_cb is not None:
+                    heartbeat_cb(
+                        SourceChannel.GOOGLE_MAPS.value,
+                        step=f"{country_code}-{state_code}:{category_group.category_id}:resume",
+                        processed=deep_details_cnt,
+                        total=max(1, len(unfinished_businesses)),
+                    )
+                deep_out = await enrich_discovered_business_deep(
+                    session,
+                    business=u_biz,
+                    connector=connector,
+                    raw_store=raw_store,
+                    settings=settings,
+                    mode=mode,
+                    max_review_pages=max_review_pages,
+                    max_retries=effective_retries,
+                    enable_playwright_fallback=enable_playwright_fallback,
+                    csv_exporter=active_csv_exporter,
+                    db_lock=db_lock,
+                )
+                if deep_out.detail_status in {"completed", "partial"}:
+                    deep_details_cnt += 1
+                deep_reviews_cnt += deep_out.reviews_inserted
+                deep_services_cnt += deep_out.services_count
+                deep_photos_cnt += deep_out.photos_count
+                csv_rows_cnt += deep_out.csv_rows_written
+            elif active_csv_exporter is not None:
+                csv_rows_cnt += await active_csv_exporter.export_discovery_row(u_biz)
+                repo.mark_csv_exported(u_biz, status="completed", sections=["businesses"])
+                session.commit()
+        skipped_resumed += 1
+
     current_wave = work_items
     while current_wave:
         wave_children: list[tuple[GoogleMapsScrapeTask, TaxonomySearchTarget, GeneratedGeoTile]] = []
         await asyncio.gather(
             *[_run_one_task(t, tgt, gtile, wave_children) for t, tgt, gtile in current_wave]
         )
+        if budget_reached_flag or cancelled_flag:
+            break
         current_wave = wave_children
+
+    cov_summary = validate_category_coverage(
+        session,
+        run_id=run_id,
+        country_code=country_code,
+        state_code=state_code,
+        category_id=category_group.category_id,
+    )
+    _logger.info(
+        "Completed Google Maps category across tiles",
+        extra={"metadata": {"run_id": run_id, "category_id": category_group.category_id, **cov_summary}},
+    )
 
     return CategoryExecutionOutcome(
         run_id=run_id,
@@ -709,6 +1062,7 @@ async def execute_category_across_tiles(
         reviews_collected=deep_reviews_cnt,
         services_collected=deep_services_cnt,
         photos_indexed=deep_photos_cnt,
+        csv_rows_written=csv_rows_cnt,
     )
 
 
@@ -726,6 +1080,7 @@ async def execute_full_google_maps_pipeline(
     include_subcategories: bool = True,
     max_subcategories_per_category: int | None = None,
     taxonomy_path: Path = DEFAULT_TAXONOMY_CSV_PATH,
+    taxonomy_version_id: UUID | None = None,
     mode: CollectionMode = CollectionMode.FIXTURE,
     cell_step_km: float = 120.0,
     max_grid_axis: int = 8,
@@ -738,16 +1093,24 @@ async def execute_full_google_maps_pipeline(
     strict_fixture_category: bool = True,
     collect_deep_details: bool = True,
     max_review_pages: int = 10,
+    max_businesses: int | None = None,
+    enable_playwright_fallback: bool = True,
+    write_csv: bool = True,
+    csv_exporter: GoogleMapsCsvExporter | None = None,
     stop_check: Callable[[], bool] | None = None,
     heartbeat_cb: Callable[..., None] | None = None,
 ) -> OrchestratedRunSummary:
-    """Execute Country -> State (sequential) -> Category (sequential across tiles) discovery."""
+    """Execute Country -> State (sequential, tiles prepared once) -> Category (sequential across tiles)."""
     repo = GoogleMapsStage1Repository(session)
-    if repo.get_active_taxonomy_version() is None:
-        import_taxonomy_file(session, source_path=taxonomy_path)
-        session.commit()
-    tax_version = repo.get_active_taxonomy_version()
+    tax_version = repo.get_taxonomy_version(taxonomy_version_id) if taxonomy_version_id else None
+    if tax_version is None:
+        if repo.get_active_taxonomy_version() is None:
+            import_taxonomy_file(session, source_path=taxonomy_path)
+            session.commit()
+        tax_version = repo.get_active_taxonomy_version()
     assert tax_version is not None
+
+    active_csv = csv_exporter if csv_exporter is not None else (GoogleMapsCsvExporter() if write_csv else None)
 
     countries_done: list[str] = []
     states_done: list[str] = []
@@ -759,11 +1122,14 @@ async def execute_full_google_maps_pipeline(
     total_deep_reviews = 0
     total_deep_services = 0
     total_deep_photos = 0
+    total_csv_rows = 0
     stopped = False
 
     for country in country_sequence:
         cc = country.strip().upper()
-        if stop_check is not None and stop_check():
+        if (stop_check is not None and stop_check()) or (
+            max_businesses is not None and total_biz >= max_businesses
+        ):
             stopped = True
             break
 
@@ -794,11 +1160,14 @@ async def execute_full_google_maps_pipeline(
 
         try:
             for state_spec in state_specs:
-                if stop_check is not None and stop_check():
+                if (stop_check is not None and stop_check()) or (
+                    max_businesses is not None and total_biz >= max_businesses
+                ):
                     stopped = True
                     break
 
-                tiles = prepare_and_persist_state_tiles(
+                # Prepare tiles ONCE per state and reuse them across all categories
+                tiles = load_persisted_state_tiles(
                     session,
                     country_code=cc,
                     state_code=state_spec.state_code,
@@ -809,10 +1178,15 @@ async def execute_full_google_maps_pipeline(
 
                 # Strictly process ONE approved Main Category at a time across all state tiles
                 for group in cat_groups:
-                    if stop_check is not None and stop_check():
+                    if (stop_check is not None and stop_check()) or (
+                        max_businesses is not None and total_biz >= max_businesses
+                    ):
                         stopped = True
                         break
 
+                    remaining_budget = (
+                        max(0, max_businesses - total_biz) if max_businesses is not None else None
+                    )
                     outcome = await execute_category_across_tiles(
                         session,
                         run_id=run_id,
@@ -836,6 +1210,11 @@ async def execute_full_google_maps_pipeline(
                         strict_fixture_category=strict_fixture_category,
                         collect_deep_details=collect_deep_details,
                         max_review_pages=max_review_pages,
+                        taxonomy_version_id=tax_version.id,
+                        max_businesses=remaining_budget,
+                        enable_playwright_fallback=enable_playwright_fallback,
+                        write_csv=write_csv,
+                        csv_exporter=active_csv,
                         stop_check=stop_check,
                         heartbeat_cb=heartbeat_cb,
                     )
@@ -847,7 +1226,8 @@ async def execute_full_google_maps_pipeline(
                     total_deep_reviews += outcome.reviews_collected
                     total_deep_services += outcome.services_collected
                     total_deep_photos += outcome.photos_indexed
-                    if outcome.cancelled:
+                    total_csv_rows += outcome.csv_rows_written
+                    if outcome.cancelled or (max_businesses is not None and total_biz >= max_businesses):
                         stopped = True
                         break
 
@@ -870,6 +1250,7 @@ async def execute_full_google_maps_pipeline(
                 "states_completed": len(states_done),
                 "categories_completed": len(outcomes),
                 "businesses_discovered": total_biz,
+                "csv_rows_written": total_csv_rows,
                 "stopped_early": stopped,
             },
         },
@@ -888,4 +1269,5 @@ async def execute_full_google_maps_pipeline(
         total_reviews_collected=total_deep_reviews,
         total_services_collected=total_deep_services,
         total_photos_indexed=total_deep_photos,
+        total_csv_rows_written=total_csv_rows,
     )

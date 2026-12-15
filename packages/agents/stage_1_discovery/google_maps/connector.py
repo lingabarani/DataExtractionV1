@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from datetime import datetime, timezone
 from typing import Any
@@ -40,6 +41,9 @@ from packages.agents.stage_1_discovery.google_maps.parser import (
     extract_cid_and_ftid,
     parse_rpc_offset_cursor,
     parse_search_rpc_response,
+)
+from packages.agents.stage_1_discovery.google_maps.playwright_client import (
+    GoogleMapsPlaywrightClient,
 )
 from packages.core.config import PlatformSettings
 from packages.core.exceptions import (
@@ -111,13 +115,17 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
         detail_fixtures: dict[str, dict[str, Any]] = GOOGLE_MAPS_DETAIL_FIXTURES,
         review_fixtures: dict[str, list[dict[str, Any]]] = GOOGLE_MAPS_REVIEW_PAGE_FIXTURES,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        playwright_client: GoogleMapsPlaywrightClient | None = None,
     ) -> None:
         super().__init__(GOOGLE_MAPS_METADATA)
         self._fixture_records = fixture_records
         self._detail_fixtures = detail_fixtures
         self._review_fixtures = review_fixtures
         self._http_transport = http_transport
+        self._playwright_client = playwright_client
         self._configured_rps: float = GOOGLE_MAPS_METADATA.rate_limit_rps
+        self._playwright_sem: asyncio.Semaphore | None = None
+        self._playwright_sem_limit: int | None = None
 
     async def validate_access(
         self,
@@ -368,7 +376,7 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
                 f"Google Maps search_rpc error HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
                 source_name=self.metadata.source_key,
                 status_code=resp.status_code,
-                retryable=resp.status_code >= 500,
+                retryable=resp.status_code >= 500 or resp.status_code == 400,
             )
 
         parsed_items, next_cursor, resp_meta = parse_search_rpc_response(
@@ -460,7 +468,7 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
             extracted_fields=extracted,
         )
 
-    async def fetch_business_details(
+    async def fetch_raw_business_details(
         self,
         place_id: str,
         *,
@@ -468,8 +476,8 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
         listing_url: str | None = None,
         mode: CollectionMode = CollectionMode.FIXTURE,
         settings: PlatformSettings | None = None,
-    ) -> tuple[BusinessDetailExtraction, dict[str, Any] | str]:
-        """Fetch and parse maximum available detail fields for a discovered business."""
+    ) -> tuple[dict[str, Any] | str, str, int]:
+        """Fetch raw unparsed business detail response (HTTPX primary) BEFORE parsing."""
         if mode == CollectionMode.FIXTURE:
             fixture_payload = self._detail_fixtures.get(place_id)
             raw_payload: dict[str, Any] = (
@@ -477,10 +485,7 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
                 if fixture_payload is not None
                 else dict(base_extracted or {"place_id": place_id})
             )
-            parsed = parse_business_detail_payload(
-                raw_payload, place_id=place_id, base_extracted=base_extracted
-            )
-            return parsed, raw_payload
+            return raw_payload, "fixture", 200
 
         if mode != CollectionMode.SEARCH_RPC:
             raise SourcePolicyError(
@@ -491,7 +496,10 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
         target_url = listing_url or f"https://www.google.com/maps/place/?q=place_id:{place_id}"
         validate_public_https_url(target_url)
         target_rps = max(
-            0.1, float(settings.google_maps_rate_limit_rps) if settings else GOOGLE_MAPS_METADATA.rate_limit_rps
+            0.1,
+            float(settings.google_maps_rate_limit_rps)
+            if settings
+            else GOOGLE_MAPS_METADATA.rate_limit_rps,
         )
         if abs(target_rps - self._configured_rps) > 1e-6:
             self._rate_limiter = AsyncRateLimiter(target_rps)
@@ -524,40 +532,114 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
                 retryable=True,
             ) from exc
 
-        if resp.status_code == 429:
-            raise RateLimitError(
-                "Google Maps detail request rate-limited (HTTP 429)",
-                source_name=self.metadata.source_key,
-                retry_after_seconds=60.0,
-            )
-        if resp.status_code in (401, 403):
-            raise BlockedAccessError(
-                f"Google Maps detail blocked (HTTP {resp.status_code})",
-                source_name=self.metadata.source_key,
-                details={"status_code": resp.status_code, "place_id": place_id},
-            )
-        if resp.status_code >= 400:
-            raise ConnectorError(
-                f"Google Maps detail error HTTP {resp.status_code}",
-                source_name=self.metadata.source_key,
-                status_code=resp.status_code,
-                retryable=resp.status_code >= 500,
-            )
+        return resp.text, "httpx", resp.status_code
 
-        block_sig = detect_block_signal(resp.text)
-        if block_sig is not None:
-            raise BlockedAccessError(
-                f"Google Maps detail blocked ({block_sig!r})",
-                source_name=self.metadata.source_key,
-                details={"block_signal": block_sig, "place_id": place_id},
+    async def fetch_playwright_fallback_details(
+        self,
+        place_id: str,
+        *,
+        base_extracted: dict[str, Any] | None = None,
+        listing_url: str | None = None,
+        settings: PlatformSettings | None = None,
+    ) -> tuple[BusinessDetailExtraction, dict[str, Any], str]:
+        """Use policy-compliant Playwright Chromium fallback for rendered public profiles."""
+        max_pw = max(1, int(settings.google_maps_max_playwright_sessions)) if settings else 1
+        if self._playwright_sem is None or self._playwright_sem_limit != max_pw:
+            self._playwright_sem = asyncio.Semaphore(max_pw)
+            self._playwright_sem_limit = max_pw
+        client = self._playwright_client or GoogleMapsPlaywrightClient(
+            rate_limit_rps=min(
+                0.5,
+                float(settings.google_maps_rate_limit_rps) if settings else 0.5,
             )
-
-        parsed = parse_business_detail_payload(
-            resp.text, place_id=place_id, base_extracted=base_extracted
         )
-        return parsed, resp.text
+        hl = settings.google_maps_search_hl if settings else "en"
+        async with self._playwright_sem:
+            rendered = await client.fetch_rendered_place(
+                place_id=place_id,
+                listing_url=listing_url,
+                business_name=(base_extracted or {}).get("business_name"),
+                address=(base_extracted or {}).get("address"),
+                hl=hl,
+            )
+        raw_record = {
+            "final_url": rendered.final_url,
+            "raw_html": rendered.raw_html,
+            "rendered_payload": rendered.structured_payload,
+        }
+        parsed = parse_business_detail_payload(
+            rendered.structured_payload,
+            place_id=place_id,
+            base_extracted=base_extracted,
+        )
+        return parsed, raw_record, "playwright"
 
-    async def fetch_reviews_page(
+    async def fetch_business_details(
+        self,
+        place_id: str,
+        *,
+        base_extracted: dict[str, Any] | None = None,
+        listing_url: str | None = None,
+        mode: CollectionMode = CollectionMode.FIXTURE,
+        settings: PlatformSettings | None = None,
+        enable_playwright_fallback: bool = False,
+    ) -> tuple[BusinessDetailExtraction, dict[str, Any] | str]:
+        """Fetch and parse maximum available detail fields (with optional Playwright fallback)."""
+        raw_payload, source_tag, status_code = await self.fetch_raw_business_details(
+            place_id,
+            base_extracted=base_extracted,
+            listing_url=listing_url,
+            mode=mode,
+            settings=settings,
+        )
+        if source_tag != "fixture":
+            if status_code == 429:
+                raise RateLimitError(
+                    "Google Maps detail request rate-limited (HTTP 429)",
+                    source_name=self.metadata.source_key,
+                    retry_after_seconds=60.0,
+                )
+            if status_code in (401, 403):
+                raise BlockedAccessError(
+                    f"Google Maps detail blocked (HTTP {status_code})",
+                    source_name=self.metadata.source_key,
+                    details={"status_code": status_code, "place_id": place_id},
+                )
+            if status_code >= 400:
+                raise ConnectorError(
+                    f"Google Maps detail error HTTP {status_code}",
+                    source_name=self.metadata.source_key,
+                    status_code=status_code,
+                    retryable=status_code >= 500,
+                )
+            if isinstance(raw_payload, str):
+                block_sig = detect_block_signal(raw_payload)
+                if block_sig is not None:
+                    raise BlockedAccessError(
+                        f"Google Maps detail blocked ({block_sig!r})",
+                        source_name=self.metadata.source_key,
+                        details={"block_signal": block_sig, "place_id": place_id},
+                    )
+        try:
+            parsed = parse_business_detail_payload(
+                raw_payload, place_id=place_id, base_extracted=base_extracted
+            )
+            return parsed, raw_payload
+        except GoogleMapsParseError:
+            if (
+                mode == CollectionMode.SEARCH_RPC
+                and (enable_playwright_fallback or self._playwright_client is not None)
+            ):
+                parsed_pw, raw_pw, _tag = await self.fetch_playwright_fallback_details(
+                    place_id,
+                    base_extracted=base_extracted,
+                    listing_url=listing_url,
+                    settings=settings,
+                )
+                return parsed_pw, raw_pw
+            raise
+
+    async def fetch_raw_reviews_page(
         self,
         place_id: str,
         *,
@@ -566,23 +648,19 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
         reviews_url: str | None = None,
         mode: CollectionMode = CollectionMode.FIXTURE,
         settings: PlatformSettings | None = None,
-    ) -> tuple[ReviewsPageResult, dict[str, Any] | str]:
-        """Fetch one paginated batch of customer reviews."""
+    ) -> tuple[dict[str, Any] | str, str, int]:
+        """Fetch raw unparsed customer reviews response BEFORE parsing."""
         if mode == CollectionMode.FIXTURE:
             pages = self._review_fixtures.get(place_id, [])
             selected_page: dict[str, Any] = {"reviews": [], "next_page_token": None}
             if cursor_token is not None:
-                # Match cursor emitted by previous page
                 for idx, candidate in enumerate(pages):
                     if candidate.get("next_page_token") == cursor_token and idx + 1 < len(pages):
                         selected_page = pages[idx + 1]
                         break
             elif 0 <= page_number - 1 < len(pages):
                 selected_page = pages[page_number - 1]
-            parsed = parse_reviews_page_payload(
-                selected_page, place_id=place_id, page_number=page_number
-            )
-            return parsed, selected_page
+            return selected_page, "fixture", 200
 
         if mode != CollectionMode.SEARCH_RPC:
             raise SourcePolicyError(
@@ -620,30 +698,52 @@ class GoogleMapsConnector(BaseDiscoveryConnector):
                 retryable=True,
             ) from exc
 
-        if resp.status_code == 429:
-            raise RateLimitError(
-                "Google Maps reviews rate-limited (HTTP 429)",
-                source_name=self.metadata.source_key,
-                retry_after_seconds=60.0,
-            )
-        if resp.status_code in (401, 403):
-            raise BlockedAccessError(
-                f"Google Maps reviews blocked (HTTP {resp.status_code})",
-                source_name=self.metadata.source_key,
-                details={"status_code": resp.status_code, "place_id": place_id},
-            )
-        if resp.status_code >= 400:
-            raise ConnectorError(
-                f"Google Maps reviews error HTTP {resp.status_code}",
-                source_name=self.metadata.source_key,
-                status_code=resp.status_code,
-                retryable=resp.status_code >= 500,
-            )
+        return resp.text, "httpx", resp.status_code
+
+    async def fetch_reviews_page(
+        self,
+        place_id: str,
+        *,
+        cursor_token: str | None = None,
+        page_number: int = 1,
+        reviews_url: str | None = None,
+        mode: CollectionMode = CollectionMode.FIXTURE,
+        settings: PlatformSettings | None = None,
+    ) -> tuple[ReviewsPageResult, dict[str, Any] | str]:
+        """Fetch and parse one paginated batch of customer reviews."""
+        raw_payload, source_tag, status_code = await self.fetch_raw_reviews_page(
+            place_id,
+            cursor_token=cursor_token,
+            page_number=page_number,
+            reviews_url=reviews_url,
+            mode=mode,
+            settings=settings,
+        )
+        if source_tag != "fixture":
+            if status_code == 429:
+                raise RateLimitError(
+                    "Google Maps reviews rate-limited (HTTP 429)",
+                    source_name=self.metadata.source_key,
+                    retry_after_seconds=60.0,
+                )
+            if status_code in (401, 403):
+                raise BlockedAccessError(
+                    f"Google Maps reviews blocked (HTTP {status_code})",
+                    source_name=self.metadata.source_key,
+                    details={"status_code": status_code, "place_id": place_id},
+                )
+            if status_code >= 400:
+                raise ConnectorError(
+                    f"Google Maps reviews error HTTP {status_code}",
+                    source_name=self.metadata.source_key,
+                    status_code=status_code,
+                    retryable=status_code >= 500,
+                )
 
         parsed = parse_reviews_page_payload(
-            resp.text, place_id=place_id, page_number=page_number
+            raw_payload, place_id=place_id, page_number=page_number
         )
-        return parsed, resp.text
+        return parsed, raw_payload
 
 
 __all__ = [

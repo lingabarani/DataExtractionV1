@@ -1,14 +1,15 @@
 """Google Maps Stage 1 taxonomy, progress tracking, and Country->State->Category storage API."""
 
+import uuid
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from apps.api.app.dependencies import get_db_session
+from apps.api.app.dependencies import get_app_settings, get_db_session
 from apps.api.app.schemas.google_maps import (
     BusinessAttributeItem,
     BusinessFullProfileResponse,
@@ -18,13 +19,20 @@ from apps.api.app.schemas.google_maps import (
     BusinessServiceItem,
     CategoryProgressItem,
     CountryProgressItem,
+    CsvReconciliationResponse,
     DeepExtractionCounters,
     DiscoveredBusinessItem,
+    ExtractionCompletenessMetrics,
     FieldProvenanceItem,
+    QuadtreeDiagnostics,
     RunProgressResponse,
+    SearchCoverageMetrics,
     SectionCheckpointItem,
+    StartGoogleMapsRunRequest,
+    StartGoogleMapsRunResponse,
     StateProgressItem,
     StorageCategoryNode,
+    StorageCompletenessMetrics,
     StorageCountryNode,
     StorageHierarchyResponse,
     StorageStateNode,
@@ -36,17 +44,28 @@ from apps.api.app.schemas.google_maps import (
 from packages.agents.stage_1_discovery.google_maps import (
     DEFAULT_TAXONOMY_CSV_PATH,
     build_category_execution_plan,
+    import_taxonomy_bytes,
     import_taxonomy_file,
 )
+from packages.core.config import PlatformSettings
+from packages.core.exceptions import WorkflowError
 from packages.database.models import (
     GoogleMapsBusinessMedia,
     GoogleMapsBusinessReview,
     GoogleMapsBusinessService,
     GoogleMapsDiscoveredBusiness,
     GoogleMapsScrapeTask,
+    GoogleMapsSearchPage,
     GoogleMapsSectionCheckpoint,
 )
 from packages.database.repositories import GoogleMapsStage1Repository
+from packages.integrations.temporal import connect_temporal_client
+from packages.workflows import (
+    Stage1DiscoveryWorkflow,
+    StageExecutionInput,
+    StageName,
+    stage_task_queue,
+)
 
 router = APIRouter()
 
@@ -76,6 +95,127 @@ def import_google_maps_taxonomy(
         active_rows_count=report.active_rows_count,
         inactive_rows_count=report.inactive_rows_count,
         warnings=list(report.warnings),
+    )
+
+
+@router.post(
+    "/taxonomy/upload",
+    response_model=TaxonomyImportResponse,
+    summary="Upload and import a custom Google Maps taxonomy CSV or ZIP archive",
+)
+async def upload_google_maps_taxonomy(
+    file: Annotated[UploadFile, File(...)],
+    session: Annotated[Session, Depends(get_db_session)],
+    version_label: Annotated[str | None, Form()] = None,
+) -> TaxonomyImportResponse:
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded taxonomy file is empty")
+    try:
+        report = import_taxonomy_bytes(
+            session,
+            filename=file.filename or "taxonomy.csv",
+            raw_bytes=raw_bytes,
+            version_label=version_label.strip() if version_label and version_label.strip() else None,
+            activate=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    return TaxonomyImportResponse(
+        version_id=str(report.version_id) if report.version_id else None,
+        version_label=report.version_label,
+        file_sha256=report.file_sha256,
+        already_imported=report.already_imported,
+        total_rows=report.total_rows,
+        main_categories_count=report.main_categories_count,
+        general_rows_count=report.general_rows_count,
+        subcategory_rows_count=report.subcategory_rows_count,
+        level3_rows_count=report.level3_rows_count,
+        active_rows_count=report.active_rows_count,
+        inactive_rows_count=report.inactive_rows_count,
+        warnings=list(report.warnings),
+    )
+
+
+@router.post(
+    "/runs",
+    response_model=StartGoogleMapsRunResponse,
+    summary="Start unified Stage 1 Google Maps Temporal job",
+)
+async def start_google_maps_stage1_run(
+    payload: StartGoogleMapsRunRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    settings: Annotated[PlatformSettings, Depends(get_app_settings)],
+) -> StartGoogleMapsRunResponse:
+    repo = GoogleMapsStage1Repository(session)
+    resolved_taxonomy_id: str | None = payload.taxonomy_version_id
+    if resolved_taxonomy_id:
+        try:
+            ver = repo.get_taxonomy_version(UUID(resolved_taxonomy_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid taxonomy_version_id") from exc
+        if ver is None:
+            raise HTTPException(status_code=404, detail="Taxonomy version not found")
+        resolved_taxonomy_id = str(ver.id)
+    else:
+        active = repo.get_active_taxonomy_version()
+        if active is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No active Google Maps taxonomy found. Import or upload taxonomy first.",
+            )
+        resolved_taxonomy_id = str(active.id)
+
+    run_id = (payload.run_id or "").strip() or f"gmaps-stage1-{uuid.uuid4().hex[:8]}"
+    workflow_id = f"stage-1-discovery-{run_id}"
+    queue_name = stage_task_queue(
+        StageName.STAGE_1_DISCOVERY.value, settings.temporal_task_queue_prefix
+    )
+    wf_input = StageExecutionInput(
+        run_id=run_id,
+        stage=StageName.STAGE_1_DISCOVERY.value,
+        country_scope=list(payload.country_sequence or ["US", "MX"]),
+        dry_run=False,
+        source_key="google_maps_places",
+        metadata={
+            "source_keys": ["google_maps_places"],
+            "source_key": "google_maps_places",
+            "task_queue_prefix": settings.temporal_task_queue_prefix,
+            "mode": payload.mode,
+            "orchestrated": True,
+            "country_sequence": list(payload.country_sequence or ["US", "MX"]),
+            "state_codes_by_country": dict(payload.state_codes_by_country or {}),
+            "category_ids": list(payload.category_ids or []),
+            "include_subcategories": payload.include_subcategories,
+            "max_businesses": payload.max_businesses,
+            "taxonomy_version_id": resolved_taxonomy_id,
+            "enable_playwright_fallback": payload.enable_playwright_fallback,
+            "write_csv": payload.write_csv,
+        },
+    )
+    try:
+        client = await connect_temporal_client(settings)
+        await client.start_workflow(
+            Stage1DiscoveryWorkflow.run,
+            wf_input,
+            id=workflow_id,
+            task_queue=queue_name,
+        )
+    except Exception as exc:
+        raise WorkflowError(
+            f"Failed to start Stage 1 Google Maps Temporal workflow: {exc}",
+            retryable=True,
+            details={"run_id": run_id, "workflow_id": workflow_id, "task_queue": queue_name},
+        ) from exc
+
+    return StartGoogleMapsRunResponse(
+        run_id=run_id,
+        workflow_id=workflow_id,
+        task_queue=queue_name,
+        status="started",
+        taxonomy_version_id=resolved_taxonomy_id,
+        message=f"Stage 1 Google Maps workflow started on {queue_name}",
     )
 
 
@@ -300,7 +440,98 @@ def get_run_progress(
             )
         )
 
-    return RunProgressResponse(run_id=run_id, countries=countries_out)
+    repo = GoogleMapsStage1Repository(session)
+    total_t = len(tasks)
+    comp_t = sum(1 for tk in tasks if tk.status == "completed")
+    zero_t = sum(1 for tk in tasks if tk.status == "completed_zero_results")
+    uncert_t = sum(1 for tk in tasks if tk.coverage_status == "coverage_uncertain")
+    maxd_t = sum(
+        1 for tk in tasks if tk.status == "limit_reached" or tk.coverage_status == "max_depth_reached"
+    )
+    fail_t = sum(1 for tk in tasks if tk.status == "failed")
+    blk_t = sum(1 for tk in tasks if tk.status == "blocked")
+    pend_t = sum(
+        1
+        for tk in tasks
+        if tk.status in {"pending", "running", "searching", "pagination_pending", "retry_pending"}
+    )
+    subdiv_t = sum(1 for tk in tasks if tk.coverage_status == "children_processing")
+    pages_sum = sum(tk.pages_fetched for tk in tasks)
+    search_cov_pct = (
+        round(((comp_t + zero_t + maxd_t) / total_t) * 100.0, 2) if total_t else 0.0
+    )
+
+    biz_rows = list(
+        session.scalars(
+            select(GoogleMapsDiscoveredBusiness).where(
+                GoogleMapsDiscoveredBusiness.run_id == run_id
+            )
+        ).all()
+    )
+    total_b = len(biz_rows)
+    unique_p = len({b.place_id for b in biz_rows})
+    b_comp = sum(1 for b in biz_rows if b.detail_extraction_status == "completed")
+    b_part = sum(1 for b in biz_rows if b.detail_extraction_status == "partial")
+    b_fail = sum(1 for b in biz_rows if b.detail_extraction_status == "failed")
+    b_blk = sum(1 for b in biz_rows if b.detail_extraction_status == "blocked")
+    b_pend = sum(
+        1 for b in biz_rows if b.detail_extraction_status in {"pending", "running"}
+    )
+    avg_comp = (
+        round(sum(float(b.completeness_percent or 0.0) for b in biz_rows) / total_b, 2)
+        if total_b
+        else 0.0
+    )
+    rev_cnt = int(
+        session.scalar(
+            select(func.count(GoogleMapsBusinessReview.id)).where(
+                GoogleMapsBusinessReview.run_id == run_id
+            )
+        )
+        or 0
+    )
+
+    reconcile = repo.reconcile_csv_exports(run_id)
+    exp_b = int(reconcile["exported_businesses"])
+    db_b = int(reconcile["total_businesses_in_db"])
+    stor_pct = round((exp_b / db_b) * 100.0, 2) if db_b else 0.0
+
+    return RunProgressResponse(
+        run_id=run_id,
+        countries=countries_out,
+        search_coverage=SearchCoverageMetrics(
+            total_tasks=total_t,
+            completed_tasks=comp_t,
+            zero_result_tasks=zero_t,
+            coverage_uncertain_tasks=uncert_t,
+            max_depth_reached_tasks=maxd_t,
+            failed_tasks=fail_t,
+            blocked_tasks=blk_t,
+            pending_tasks=pend_t,
+            subdivided_tasks=subdiv_t,
+            pages_fetched=pages_sum,
+            search_coverage_percent=search_cov_pct,
+        ),
+        extraction_completeness=ExtractionCompletenessMetrics(
+            total_businesses=total_b,
+            unique_places=unique_p,
+            completed_businesses=b_comp,
+            partial_businesses=b_part,
+            failed_businesses=b_fail,
+            blocked_businesses=b_blk,
+            pending_businesses=b_pend,
+            avg_completeness_percent=avg_comp,
+            reviews_collected=rev_cnt,
+        ),
+        storage_completeness=StorageCompletenessMetrics(
+            total_businesses_in_db=db_b,
+            csv_exported_businesses=exp_b,
+            csv_pending_businesses=int(reconcile["pending_businesses"]),
+            csv_failed_businesses=int(reconcile["failed_businesses"]),
+            storage_completeness_percent=stor_pct,
+            csv_files=reconcile["files"],
+        ),
+    )
 
 
 @router.get(
@@ -417,6 +648,8 @@ def get_google_maps_storage_hierarchy(
             services=list(r.services_json or []),
             detail_extraction_status=r.detail_extraction_status,
             completeness_percent=float(r.completeness_percent or 0.0),
+            csv_export_status=r.csv_export_status,
+            csv_exported_sections=list(r.csv_exported_sections_json or []),
             reviews_collected=int((r.extraction_metrics_json or {}).get("reviews_collected", 0)),
             services_collected=int((r.extraction_metrics_json or {}).get("services_collected", len(r.services_json or []))),
             photos_indexed=int((r.extraction_metrics_json or {}).get("photos_indexed", 0)),
@@ -496,6 +729,7 @@ def get_google_maps_storage_hierarchy(
             photos_indexed=media_total,
             failed_extraction_tasks=failed_sec,
             blocked_requests=blocked_sec,
+            csv_exports_completed=sum(1 for r in all_rows if r.csv_export_status == "completed"),
         ),
     )
 
@@ -575,6 +809,8 @@ def get_google_maps_business_profile(
         related_businesses=list(b.related_businesses_json or []),
         detail_extraction_status=b.detail_extraction_status,
         completeness_percent=float(b.completeness_percent or 0.0),
+        csv_export_status=b.csv_export_status,
+        csv_exported_sections=list(b.csv_exported_sections_json or []),
         section_statuses=dict(b.section_statuses_json or {}),
         extraction_metrics=dict(b.extraction_metrics_json or {}),
         raw_observation_id=str(b.raw_observation_id),
@@ -662,6 +898,7 @@ def get_google_maps_business_profile(
                 retry_count=chk.retry_count,
                 last_error=chk.last_error,
                 last_collected_at=chk.last_collected_at,
+                partial_reason=getattr(chk, "partial_reason", None),
             )
             for chk in bundle["checkpoints"]
         ],
@@ -676,4 +913,63 @@ def get_google_maps_business_profile(
             )
             for pv in bundle["provenance"]
         ],
+    )
+
+
+@router.get(
+    "/runs/{run_id}/reconcile-csv",
+    response_model=CsvReconciliationResponse,
+    summary="Reconcile PostgreSQL discovered businesses against 7-CSV export ledger",
+)
+def reconcile_run_csv_exports(
+    run_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+) -> CsvReconciliationResponse:
+    repo = GoogleMapsStage1Repository(session)
+    data = repo.reconcile_csv_exports(run_id)
+    return CsvReconciliationResponse(**data)
+
+
+@router.get(
+    "/runs/{run_id}/coverage",
+    response_model=QuadtreeDiagnostics,
+    summary="Internal quadtree coverage and search pagination diagnostics",
+)
+def get_run_coverage_diagnostics(
+    run_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+) -> QuadtreeDiagnostics:
+    tasks = list(
+        session.scalars(
+            select(GoogleMapsScrapeTask).where(GoogleMapsScrapeTask.run_id == run_id)
+        ).all()
+    )
+    pages_cnt = int(
+        session.scalar(
+            select(func.count(GoogleMapsSearchPage.id)).where(
+                GoogleMapsSearchPage.run_id == run_id
+            )
+        )
+        or 0
+    )
+    reasons: dict[str, int] = {}
+    for t in tasks:
+        if t.subdivision_reason:
+            reasons[t.subdivision_reason] = reasons.get(t.subdivision_reason, 0) + 1
+    return QuadtreeDiagnostics(
+        run_id=run_id,
+        root_tasks=sum(1 for t in tasks if t.parent_task_id is None),
+        child_tasks=sum(1 for t in tasks if t.parent_task_id is not None),
+        subdivided_tasks=sum(1 for t in tasks if t.coverage_status == "children_processing"),
+        coverage_uncertain_tasks=sum(
+            1 for t in tasks if t.coverage_status == "coverage_uncertain"
+        ),
+        max_depth_reached_tasks=sum(
+            1
+            for t in tasks
+            if t.status == "limit_reached" or t.coverage_status == "max_depth_reached"
+        ),
+        blocked_tasks=sum(1 for t in tasks if t.status == "blocked"),
+        search_pages_recorded=pages_cnt,
+        subdivision_reasons=reasons,
     )
