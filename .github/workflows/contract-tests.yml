@@ -4,6 +4,7 @@ on:
     branches: [feature/data]
     paths:
       - 'packages/**'
+      - 'contracts/**'
       - 'tests/**'
       - 'requirements.txt'
       - 'pyproject.toml'

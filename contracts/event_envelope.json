@@ -6,7 +6,8 @@
   "additionalProperties": false,
   "required": [
     "event_id", "event_type", "schema_version", "producer",
-    "aggregate_type", "aggregate_id", "aggregate_version", "occurred_at",
+    "aggregate_type", "aggregate_id", "aggregate_version", "scope_type",
+    "policy_version", "occurred_at",
     "operation_id", "correlation_id", "classification", "payload_ref"
   ],
   "properties": {
@@ -30,8 +31,12 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"scope_type": {"enum": ["tenant", "workspace"]}}, "required": ["scope_type"]},
-      "then": {"anyOf": [{"required": ["tenant_id"]}, {"required": ["workspace_id"]}]}
+      "if": {"properties": {"scope_type": {"const": "tenant"}}, "required": ["scope_type"]},
+      "then": {"required": ["tenant_id"]}
+    },
+    {
+      "if": {"properties": {"scope_type": {"const": "workspace"}}, "required": ["scope_type"]},
+      "then": {"required": ["workspace_id"]}
     }
   ]
 }

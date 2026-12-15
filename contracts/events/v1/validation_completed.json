@@ -1,1 +1,50 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dataextraction.invalid/contracts/events/validation-completed/v1",
+  "title": "Stage 5 validation decision handoff",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision_id", "scope", "canonical_id", "decision", "identity_version",
+    "claim_versions", "expected_master_version", "source_policy_versions",
+    "policy_version", "suppression_epoch", "eligible_fields", "manifest_refs",
+    "reason_codes", "decided_at"
+  ],
+  "properties": {
+    "decision_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "scope": {"type": "string", "minLength": 1, "maxLength": 128},
+    "canonical_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "decision": {"type": "string", "enum": ["approved", "partial", "reverify", "quarantine", "rejected", "suppressed"]},
+    "identity_version": {"type": "integer", "minimum": 1},
+    "claim_versions": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+    "expected_master_version": {"type": "integer", "minimum": 0},
+    "source_policy_versions": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 128}},
+    "policy_version": {"type": "string", "minLength": 1, "maxLength": 128},
+    "suppression_epoch": {"type": "integer", "minimum": 0},
+    "eligible_fields": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+    "manifest_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 1024}},
+    "reason_codes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+    "decided_at": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$"},
+    "approval_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "expires_at": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$"}
+  },
+  "if": {
+    "properties": {"decision": {"enum": ["approved", "partial"]}},
+    "required": ["decision"]
+  },
+  "then": {
+    "required": ["approval_id", "expires_at"],
+    "properties": {
+      "claim_versions": {"minProperties": 1},
+      "source_policy_versions": {"minProperties": 1},
+      "eligible_fields": {"minItems": 1},
+      "manifest_refs": {"minItems": 1}
+    }
+  },
+  "else": {
+    "properties": {
+      "approval_id": false,
+      "expires_at": false
+    }
+  }
+}

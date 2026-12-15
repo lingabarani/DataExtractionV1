@@ -22,5 +22,6 @@ def test_local_foundation_bootstrap_validates_configuration(monkeypatch) -> None
     root = Path(__file__).resolve().parents[2]
     bootstrap = WorkerBootstrap.load(root / "configuration", root / "configuration/worker-pools/defaults.yaml")
     assert bootstrap.settings.environment is Environment.TESTING
-    assert bootstrap.start().ready
-    assert bootstrap.health().registered_pools == 9
+    assert not bootstrap.validate_configuration().ready
+    assert bootstrap.health().configured_pools == 9
+    assert bootstrap.health().registered_pools == 0

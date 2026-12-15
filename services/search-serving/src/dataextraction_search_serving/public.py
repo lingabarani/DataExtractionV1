@@ -1,1 +1,17 @@
-"""services/search-serving/src/dataextraction_search_serving/public.py — V2.0 target module scaffold."""
+"""Candidate-only search-serving interfaces; no activated projection path."""
+
+from .projection.projection_writer import (
+    ProjectionAction,
+    ProjectionAuthority,
+    ProjectionCursor,
+    PublishedReference,
+    classify_projection_event,
+)
+
+__all__ = [
+    "ProjectionAction",
+    "ProjectionAuthority",
+    "ProjectionCursor",
+    "PublishedReference",
+    "classify_projection_event",
+]

@@ -1,1 +1,18 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dataextraction.invalid/contracts/events/observation-collected/v1",
+  "title": "Observation collected payload reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["observation_id", "source_id", "source_policy_version", "observation_hash", "artifact_ref", "artifact_checksum", "collected_at"],
+  "properties": {
+    "observation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "source_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "source_policy_version": {"type": "string", "minLength": 1, "maxLength": 128},
+    "observation_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifact_ref": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "artifact_checksum": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "source_modified_at": {"type": ["string", "null"], "format": "date-time"}
+  }
+}

@@ -24,11 +24,8 @@ class WorkerBootstrap:
         registry = PoolRegistry.from_yaml(pool_config)
         return cls(settings=settings, registry=registry, lifecycle=WorkerLifecycle())
 
-    def start(self) -> HealthSnapshot:
-        """Validate registration readiness without starting external I/O."""
-        if self.lifecycle.state is not LifecycleState.STARTING:
-            raise RuntimeError(f"Worker bootstrap cannot start from {self.lifecycle.state}")
-        self.lifecycle.mark_running()
+    def validate_configuration(self) -> HealthSnapshot:
+        """Report validated settings and pool definitions, without worker readiness."""
         return self.health()
 
     def begin_shutdown(self) -> HealthSnapshot:
@@ -42,8 +39,13 @@ class WorkerBootstrap:
     def health(self) -> HealthSnapshot:
         state = {
             LifecycleState.STARTING: HealthState.STARTING,
-            LifecycleState.RUNNING: HealthState.READY,
+            LifecycleState.RUNNING: HealthState.NOT_READY,
             LifecycleState.DRAINING: HealthState.DRAINING,
             LifecycleState.STOPPED: HealthState.NOT_READY,
         }[self.lifecycle.state]
-        return HealthSnapshot(state=state, registered_pools=len(self.registry.profiles))
+        return HealthSnapshot(
+            state=state,
+            registered_pools=0,
+            configured_pools=len(self.registry.profiles),
+            detail="Temporal workers and activities are not registered",
+        )

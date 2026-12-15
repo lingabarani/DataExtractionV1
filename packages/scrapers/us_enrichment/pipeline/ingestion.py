@@ -12,8 +12,12 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 from ..connectors import (
-    sam_gov_client, edgar_client, propublica_client,
-    census_cbp_client, usaspending_client, opencorporates_client,
+    sam_gov_client,
+    edgar_client,
+    propublica_client,
+    census_cbp_client,
+    usaspending_client,
+    opencorporates_client,
 )
 from ..models.company import USCanonicalCompany
 from ..models.person import USDecisionMaker
@@ -21,24 +25,30 @@ from ..pipeline.deduplication import us_deduplication_engine, generate_us_compan
 from ..pipeline.merger import us_merge_engine
 from ..pipeline.person_enrichment import us_person_enrichment_engine
 from ..pipeline.quality import calculate_data_quality_score
-from ..pipeline.validation import validate_company, validate_person, get_company_validation_flags, get_person_validation_flags
+from ..pipeline.validation import (
+    validate_company,
+    validate_person,
+    get_company_validation_flags,
+    get_person_validation_flags,
+)
 from ..storage.output import us_output_manager
 from ..utils.logging import logger, get_pipeline_logger
+from ..config.sources import get_enabled_sources
 
 # Industry classification (12 categories — matches Mexico)
 INDUSTRY_TAXONOMY = {
-    "Technology & Software":     ["541511", "541512", "541519", "334111", "517311", "518210", "519130"],
-    "Financial Services":        ["522110", "522120", "523110", "523120", "524113", "524126", "525910"],
-    "Healthcare & Pharma":       ["621111", "622110", "622210", "325412", "325411", "339113", "621610"],
-    "Manufacturing":             ["331", "332", "333", "334", "335", "336", "337", "311", "312", "313"],
-    "Logistics & Transport":     ["481111", "482111", "484121", "484122", "491110", "492110", "488510"],
-    "Retail & Consumer":         ["441110", "442110", "443141", "444110", "445110", "446110", "452210"],
-    "Professional Services":     ["541611", "541612", "541820", "541330", "561320", "611430", "721110"],
-    "Energy & Mining":           ["211120", "212111", "213112", "221111", "221121", "221210", "486110"],
-    "Construction & Real Estate":["236210", "236220", "237110", "238220", "531110", "531120", "531311"],
-    "Agriculture & Food":        ["111110", "111140", "112111", "311111", "311812", "311999", "312120"],
-    "Media & Entertainment":     ["512110", "515120", "519110", "711110", "711211", "712110", "713940"],
-    "Nonprofit & Education":     ["611110", "611310", "813110", "813211", "813319", "813410", "813990"],
+    "Technology & Software": ["541511", "541512", "541519", "334111", "517311", "518210", "519130"],
+    "Financial Services": ["522110", "522120", "523110", "523120", "524113", "524126", "525910"],
+    "Healthcare & Pharma": ["621111", "622110", "622210", "325412", "325411", "339113", "621610"],
+    "Manufacturing": ["331", "332", "333", "334", "335", "336", "337", "311", "312", "313"],
+    "Logistics & Transport": ["481111", "482111", "484121", "484122", "491110", "492110", "488510"],
+    "Retail & Consumer": ["441110", "442110", "443141", "444110", "445110", "446110", "452210"],
+    "Professional Services": ["541611", "541612", "541820", "541330", "561320", "611430", "721110"],
+    "Energy & Mining": ["211120", "212111", "213112", "221111", "221121", "221210", "486110"],
+    "Construction & Real Estate": ["236210", "236220", "237110", "238220", "531110", "531120", "531311"],
+    "Agriculture & Food": ["111110", "111140", "112111", "311111", "311812", "311999", "312120"],
+    "Media & Entertainment": ["512110", "515120", "519110", "711110", "711211", "712110", "713940"],
+    "Nonprofit & Education": ["611110", "611310", "813110", "813211", "813319", "813410", "813990"],
 }
 
 
@@ -120,8 +130,16 @@ class USIngestionPipeline:
         all_companies = []
 
         target_naics = naics_codes or [
-            "541511", "541512", "541611", "238220", "541330",
-            "611430", "517311", "522110", "621111", "236220",
+            "541511",
+            "541512",
+            "541611",
+            "238220",
+            "541330",
+            "611430",
+            "517311",
+            "522110",
+            "621111",
+            "236220",
         ]
         target_states = states or [None]  # None = all states
 
@@ -179,8 +197,16 @@ class USIngestionPipeline:
         all_companies = []
 
         search_queries = queries or [
-            "university", "hospital", "foundation", "healthcare", "research",
-            "community", "services", "technology", "education", "housing",
+            "university",
+            "hospital",
+            "foundation",
+            "healthcare",
+            "research",
+            "community",
+            "services",
+            "technology",
+            "education",
+            "housing",
         ]
 
         for q in search_queries:
@@ -212,8 +238,16 @@ class USIngestionPipeline:
         all_companies = []
 
         target_naics = naics_codes or [
-            "541511", "541330", "238220", "561320", "541612",
-            "336413", "332119", "611430", "921110", "518210",
+            "541511",
+            "541330",
+            "238220",
+            "561320",
+            "541612",
+            "336413",
+            "332119",
+            "611430",
+            "921110",
+            "518210",
         ]
 
         for naics in target_naics:
@@ -245,8 +279,26 @@ class USIngestionPipeline:
         all_companies = []
 
         target_states = states or [
-            "ca", "tx", "ny", "fl", "il", "pa", "oh", "ga", "nc", "mi",
-            "nj", "va", "wa", "az", "ma", "tn", "in", "mo", "md", "wi",
+            "ca",
+            "tx",
+            "ny",
+            "fl",
+            "il",
+            "pa",
+            "oh",
+            "ga",
+            "nc",
+            "mi",
+            "nj",
+            "va",
+            "wa",
+            "az",
+            "ma",
+            "tn",
+            "in",
+            "mo",
+            "md",
+            "wi",
         ]
 
         for state in target_states:
@@ -270,6 +322,7 @@ class USIngestionPipeline:
     def ingest_npi(self, cities: Optional[List[str]] = None, max_per_city: int = 100) -> List[USCanonicalCompany]:
         """Ingest healthcare business and practitioner data from CMS NPI Registry."""
         from ..connectors.npi_client import npi_client
+
         log = get_pipeline_logger("npi")
         log.info("Starting CMS NPI Healthcare ingestion")
         all_companies = []
@@ -288,9 +341,12 @@ class USIngestionPipeline:
     # ─────────────────────────────────────────────────────────────────────────
     # FCC ULS Telecom Ingestion (FORGE Port)
     # ─────────────────────────────────────────────────────────────────────────
-    def ingest_fcc_uls(self, keywords: Optional[List[str]] = None, max_per_keyword: int = 100) -> List[USCanonicalCompany]:
+    def ingest_fcc_uls(
+        self, keywords: Optional[List[str]] = None, max_per_keyword: int = 100
+    ) -> List[USCanonicalCompany]:
         """Ingest telecom and wireless license holders from FCC ULS Registry."""
         from ..connectors.fcc_uls_client import fcc_uls_client
+
         log = get_pipeline_logger("fcc_uls")
         log.info("Starting FCC ULS Telecom ingestion")
         all_companies = []
@@ -309,9 +365,12 @@ class USIngestionPipeline:
     # ─────────────────────────────────────────────────────────────────────────
     # OpenDirectories 12M+ Business Ingestion (FORGE Port)
     # ─────────────────────────────────────────────────────────────────────────
-    def ingest_opendirectories(self, directories: Optional[List[str]] = None, max_per_dir: int = 100) -> List[USCanonicalCompany]:
+    def ingest_opendirectories(
+        self, directories: Optional[List[str]] = None, max_per_dir: int = 100
+    ) -> List[USCanonicalCompany]:
         """Ingest business & healthcare provider data from OpenDirectories 12M+ Supabase API."""
         from ..connectors.opendirectories_client import opendirectories_client
+
         log = get_pipeline_logger("opendirectories")
         log.info("Starting OpenDirectories ingestion")
         all_companies = []
@@ -359,10 +418,19 @@ class USIngestionPipeline:
         start_time = time.time()
         run_id = f"us_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
         log = get_pipeline_logger("ingestion")
-        log.info(f"=== US B2B Pipeline Run {run_id} ===", target=target_records, dry_run=dry_run, real_data_only=real_data_only)
+        log.info(
+            f"=== US B2B Pipeline Run {run_id} ===",
+            target=target_records,
+            dry_run=dry_run,
+            real_data_only=real_data_only,
+        )
 
-        # Note: OPENDIRECTORIES disabled by default (Supabase endpoint down)
-        enabled_sources = sources or ["SEC_EDGAR", "PROPUBLICA_990", "USASPENDING", "CMS_NPI"]
+        configured_sources = {source.key for source in get_enabled_sources()}
+        enabled_sources = sources if sources is not None else sorted(configured_sources)
+        if not enabled_sources:
+            raise PermissionError("No US acquisition sources are enabled")
+        if set(enabled_sources) - configured_sources:
+            raise PermissionError("Requested US acquisition source is not enabled")
         formats = export_formats or ["json", "xlsx"]
 
         # ── Step 1: Ingestion ────────────────────────────────────────────────
@@ -395,8 +463,6 @@ class USIngestionPipeline:
 
         log.info("All sources ingested", total_raw=len(all_raw))
 
-
-
         # ── Step 2: Deduplication ────────────────────────────────────────────
         clusters, review_queue, dupe_count = self.dedup.deduplicate(all_raw)
         log.info("Deduplication done", clusters=len(clusters), dupes=dupe_count)
@@ -425,7 +491,12 @@ class USIngestionPipeline:
 
         # Cap at target
         final_companies = valid_companies[:target_records]
-        log.info("Quality scoring done", valid=len(valid_companies), exported=len(final_companies), real_data_only=real_data_only)
+        log.info(
+            "Quality scoring done",
+            valid=len(valid_companies),
+            exported=len(final_companies),
+            real_data_only=real_data_only,
+        )
 
         # ── Step 5: Executive Enrichment ─────────────────────────────────────
         all_people: List[USDecisionMaker] = []
@@ -441,13 +512,13 @@ class USIngestionPipeline:
 
         # ── Step 6: Export ───────────────────────────────────────────────────
         elapsed = time.time() - start_time
-        
+
         # Determine file suffix based on real_data_only flag
         file_suffix = "_real_data_only" if real_data_only else ""
-        
+
         # If real_data_only, force JSON-only export for faster processing
         export_formats = ["json"] if real_data_only else formats
-        
+
         metrics = {
             "run_id": run_id,
             "total_raw_ingested": len(all_raw),
@@ -457,8 +528,7 @@ class USIngestionPipeline:
             "total_decision_makers": len(all_people),
             "duplicate_records_removed": dupe_count,
             "avg_quality_score": (
-                sum(c.data_quality_score for c in final_companies) / len(final_companies)
-                if final_companies else 0
+                sum(c.data_quality_score for c in final_companies) / len(final_companies) if final_companies else 0
             ),
             "elapsed_seconds": round(elapsed, 2),
             "sources_used": enabled_sources,
@@ -472,7 +542,7 @@ class USIngestionPipeline:
                 # Build filenames with suffix if real_data_only
                 companies_filename = f"us_companies{file_suffix}.json"
                 people_filename = f"us_people{file_suffix}.json"
-                
+
                 if "json" in export_formats:
                     self.output.write_companies_json(final_companies, filename=companies_filename)
                     self.output.write_people_json(all_people, filename=people_filename)

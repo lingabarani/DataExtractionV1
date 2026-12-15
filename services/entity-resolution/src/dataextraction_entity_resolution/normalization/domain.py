@@ -1,1 +1,5 @@
-"""services/entity-resolution/src/dataextraction_entity_resolution/normalization/domain.py — V2.0 target module scaffold."""
+"""Compatibility import for shared host-only normalization."""
+
+from dataextraction_core.domain import host_from_website_candidate, normalize_domain
+
+__all__ = ["host_from_website_candidate", "normalize_domain"]

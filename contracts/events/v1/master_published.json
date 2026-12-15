@@ -1,1 +1,19 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dataextraction.invalid/contracts/events/master-published/v1",
+  "title": "Committed master publication payload reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["canonical_id", "committed_version", "operation_id", "receipt_id", "snapshot_ref", "scope", "policy_version", "suppression_epoch", "committed_at"],
+  "properties": {
+    "canonical_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "committed_version": {"type": "integer", "minimum": 1},
+    "operation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "receipt_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "snapshot_ref": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "scope": {"type": "string", "minLength": 1, "maxLength": 128},
+    "policy_version": {"type": "string", "minLength": 1, "maxLength": 128},
+    "suppression_epoch": {"type": "integer", "minimum": 0},
+    "committed_at": {"type": "string", "format": "date-time"}
+  }
+}

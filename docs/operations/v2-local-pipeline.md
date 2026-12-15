@@ -57,6 +57,13 @@ compatibility review.
 
 ## Target foundation bootstrap
 
+The target Stage 1 source policy decision requires a caller-supplied,
+timezone-aware dispatch timestamp. Approval expiry is evaluated at dispatch,
+not at the request's potentially backdated timestamp; future-dated requests
+are denied. This pure decision does not start collection. The caller must
+obtain the clock and current policy from trusted runtime boundaries after
+source-owner approval.
+
 The target foundation Compose file is `deployments/local/compose.yaml`. It
 starts only the approved local foundation dependencies: PostgreSQL and
 self-hosted Temporal. The optional `object-store` profile provides temporary
@@ -98,9 +105,12 @@ python -m dataextraction_workers.main `
   --pool-config configuration/worker-pools/defaults.yaml
 ```
 
-The worker bootstrap fails closed unless all nine target pools are configured
-with unique queues and bounded concurrency. It does not claim readiness for
-Temporal activities until real workflow/activity registration is implemented.
+The worker configuration CLI fails closed unless all nine target pools are
+configured with unique queues and bounded concurrency. It exits successfully
+only for configuration validation and reports zero registered pools and
+`worker_ready=false`. It does not start a Temporal worker or claim activity
+readiness. Real workflow/activity registration and dependency probes remain
+required before a worker process can report ready.
 
 Run the repository-local acceptance gate from the project root:
 
@@ -111,9 +121,22 @@ python scripts/validation/validate_local_ready.py --env-file .env.local
 The gate runs deterministic configuration, contract, architecture, worker, and
 Compose-definition checks. It uses a workspace-local temporary directory for
 pytest, then checks Docker engine access, Compose configuration, and running,
-healthy PostgreSQL and Temporal services. A passing gate verifies this local
+healthy PostgreSQL and Temporal services, then runs a read-only PostgreSQL
+`SELECT 1` inside the Compose container. A passing gate verifies this local
 foundation only; it does not verify migrations, worker execution, storage
 publication, tenant isolation, or P0 release acceptance.
+
+The local artifact adapter is temporary staging only. Callers set an explicit
+maximum artifact size. Writes are atomic and immutable by key: an exact replay
+is accepted, while conflicting bytes are rejected. Reads are bounded and
+unsafe paths are rejected. This does not constitute a durable S3/DuckLake
+commit or an approved retention policy.
+
+The local evidence repository stages bytes under opaque scope/artifact keys,
+returns a V1 evidence manifest with checksum and local object version, and
+verifies size and checksum before a read. Its rights and retention labels are
+caller-supplied metadata, not approval evidence. It does not acknowledge a
+source checkpoint, authorize collection, or publish a master snapshot.
 
 ## Explicit safety boundary
 
@@ -129,6 +152,118 @@ not proof of seven fully operational distributed services.
 A general organization verification does not establish field-specific freshness. Missing field verification timestamps are exposed as unknown dimensions and receive zero freshness credit. Future timestamps receive zero credit. Legacy decay constants and scheduling remain pending approved policy integration.
 
 ## Implementation dependencies
+
+The target freshness service now classifies supplied field-level policy state
+as current, due, unknown or suppressed. Missing/future successful verification,
+missing evidence hash or inconsistent due time remains unknown. A failed check
+records an attempt and caller-selected next recheck without changing last
+success, evidence hash or policy due time. This is pure state logic; durable
+leases, source authorization, scheduled work, governed verification updates
+and S6/S7 publication remain pending.
+
+
+Stage 2 has a local deterministic JSON-LD Organization extractor over
+checksum-verified staged HTML. It emits only name and website candidates with
+an immutable observation reference (scope, source ID and policy version,
+observation hash, artifact reference/checksum) and exact evidence path. The
+application rejects staged scope, observation ID, reference and checksum mismatches before
+extraction. It does not corroborate a domain,
+approve source rights, use a model, or write master facts. Input bytes and
+candidate/script counts are caller-bounded. The approved metadata label is
+not a substitute for current source-policy authorization.
+Extraction now returns an explicit candidate-or-issue outcome. Invalid UTF-8,
+malformed JSON-LD and absence of an organization candidate are distinguishable;
+any malformed JSON-LD in the artifact withholds all candidates for caller
+review or quarantine. The local path does not enqueue retry or quarantine work.
+Stage 2 emits a structured operational event with hashed scope/artifact
+references, candidate count and enumerated issue codes. It does not log
+extracted values, source content, contact values or exception messages. The
+application logging configuration determines routing and retention; central
+collector/alert wiring remains pending.
+
+Candidate taxonomy releases have a bounded, pure structural check for unique
+category IDs, existing parents, acyclic hierarchy, valid alias targets and
+normalized multilingual alias collisions. A passing check does not activate a
+release or authorize category mappings. Governed release approval, change
+compatibility, rollback and persistence remain pending.
+
+Stage 2 can also assess a website candidate against bounded, same-scope,
+same-host evidence signals. Name agreement alone remains insufficient; a
+location or authoritative contradiction reports conflict even when other
+signals support the candidate. Each signal carries its observation and bounded
+evidence path, and the result retains the input evidence for review. Reporting corroboration present does not
+verify domain ownership or authorize an official-domain claim. Signal trust,
+source authority and promotion policy remain owner-gated.
+
+
+Stage 6 has a pure approval preflight over a caller-supplied authoritative
+state snapshot. It rejects expired, incomplete, cross-scope, stale identity,
+claim, master, source-policy, policy, and suppression fences. A clear result
+also requires a timezone-aware decision time no later than evaluation and an
+expiry after that decision; pinned version maps are copied immutably. A clear result
+does not authorize publication: the durable commit must repeat these checks
+atomically and produce a committed receipt. The approval handoff and physical
+publication contract still need named owner approval.
+Stage 6 also classifies caller-fetched commit evidence by operation ID,
+snapshot, version and projection state. Missing catalog evidence is held as
+an unknown commit; matching catalog evidence without a receipt requires
+receipt confirmation; projection repair requires a matching committed receipt.
+This classifier performs no retry, write, cleanup or projection repair.
+
+Stage 7 has a pure projection event fence over caller-supplied cursor,
+publication reference and authority observations. It identifies exact
+duplicates, older events, version gaps, conflicts and missing receipt or
+policy/suppression proof. An apply-candidate result is not permission to
+mutate search: the future transactional inbox must refetch authority and fence
+the event and projection version atomically. Physical schema, rebuild,
+authorization and serving remain pending approval and implementation.
+
+The target Stage 5 service evaluates pinned, reference-only field claims
+through a local application entrypoint that verifies staged bytes and scope
+before applying hard evidence, source-rights, suppression, conflict and field-specific
+verification gates. Required company fields come from explicit policy input;
+contact failures do not block an otherwise eligible company. The local evidence
+handoff verifies staged manifest scope, approved rights label, bytes and SHA-256
+before passing references to the evaluator. Labels are not legal approval
+artifacts. Protected contact claims remain ineligible until named owners approve
+verification and its durable controls. Quality scoring, durable decisions/outbox,
+current-rights checks and publication approval remain pending.
+This path returns eligibility only and has no approval, durable decision,
+outbox, or publication side effect. It evaluates the supplied immutable
+snapshot; current authority and suppression must still be rechecked by a
+durable decision writer.
+
+Stage 3 has conservative, pure name, DNS-host and identifier normalization
+helpers. They do not allocate identities, validate jurisdiction-specific
+registrations, decide matches, or authorize merges. Callers must
+retain original source values alongside normalized signals. Invalid/ambiguous
+values remain unknown rather than becoming strong match evidence.
+Stage 2 name and website candidates can now be prepared into bounded Stage 3
+name/domain lookup keys while retaining their original evidence-linked claims.
+The website URL is parsed to a DNS host for blocking only; it is not an
+official-domain decision or a merge signal.
+The candidate handoff preserves the full pinned observation reference; it is
+still not a durable claim ID/version or source-rights approval.
+
+Stage 3 also has a pure candidate selector over supplied indexed blocks. It
+deduplicates matching references within a scope, caps each block and the total
+candidate set, and returns every deferred key for later partitioning or review.
+Repository queries must enforce the same limits before loading blocks. A
+candidate is not evidence for merging. Registration signal comparison now
+classifies exact, conflicting, missing and cross-scope signals. A conflict
+overrides an exact signal in another namespace. Callers must validate the
+referenced evidence before constructing signals. A bounded cluster guard now
+checks supplied cannot-link and hierarchy constraints across proposed members,
+including a transitive bridge and existing internal contradiction. A clear
+guard result is not merge approval: complete current constraints, version
+fencing, probabilistic matching and merge policy remain pending.
+
+The target discovery service now has a pure source-policy decision boundary.
+It denies unknown, draft, revoked, expired, stale-version, out-of-scope and
+over-budget collection intents. This does not register approved source records,
+verify an approval artifact, activate a connector or perform collection.
+Collection stays disabled until the named source/legal owners approve the
+source matrix and the dispatch path enforces the current policy transactionally.
 
 1. Complete production identity and tenant authorization.
 2. Test transactional publication and tenant isolation against PostgreSQL.

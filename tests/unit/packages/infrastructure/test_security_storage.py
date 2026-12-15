@@ -4,7 +4,12 @@ import pytest
 
 from dataextraction_infrastructure.security.authentication import AuthenticationError, validate_claims
 from dataextraction_infrastructure.security.authorization import AuthorizationError, require_scopes
-from dataextraction_infrastructure.storage.local_storage import LocalArtifactStore, StoragePathError
+from dataextraction_infrastructure.storage.local_storage import (
+    ArtifactConflictError,
+    ArtifactTooLargeError,
+    LocalArtifactStore,
+    StoragePathError,
+)
 from dataextraction_infrastructure.observability.logging import JsonFormatter
 import logging
 import json
@@ -25,13 +30,32 @@ def test_scope_check_does_not_disclose_missing_scope() -> None:
 
 
 def test_local_store_is_atomic_and_path_safe(tmp_path: Path) -> None:
-    store = LocalArtifactStore(tmp_path / "artifacts")
+    store = LocalArtifactStore(tmp_path / "artifacts", max_artifact_bytes=16)
     path = store.put("tenant/item.bin", b"payload")
     assert path.read_bytes() == b"payload"
+    assert store.put("tenant/item.bin", b"payload") == path
+    with pytest.raises(ArtifactConflictError):
+        store.put("tenant/item.bin", b"changed")
+    assert path.read_bytes() == b"payload"
+    with pytest.raises(ArtifactTooLargeError):
+        store.put("tenant/large.bin", b"x" * 17)
+    path.write_bytes(b"x" * 17)
+    with pytest.raises(ArtifactTooLargeError):
+        store.get("tenant/item.bin")
     with pytest.raises(StoragePathError):
         store.put("../outside", b"nope")
     with pytest.raises(StoragePathError):
         store.put("tenant\\outside", b"nope")
+    with pytest.raises(StoragePathError):
+        store.put("tenant/../outside", b"nope")
+    with pytest.raises(StoragePathError):
+        store.put("C:relative", b"nope")
+
+
+def test_local_store_requires_explicit_positive_size_limit(tmp_path: Path) -> None:
+    for limit in (0, True, 1.5):
+        with pytest.raises(ValueError, match="positive"):
+            LocalArtifactStore(tmp_path / "artifacts", max_artifact_bytes=limit)
 
 
 def test_json_formatter_redacts_context() -> None:

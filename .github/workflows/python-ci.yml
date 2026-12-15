@@ -5,9 +5,40 @@ on:
     paths:
       - 'packages/core/**'
       - 'packages/infrastructure/src/dataextraction_infrastructure/database/**'
+      - 'packages/observability/src/dataextraction_observability/logging.py'
+      - 'services/discovery/src/dataextraction_discovery/domain/**'
+      - 'services/discovery/src/dataextraction_discovery/public.py'
+      - 'services/enrichment/src/dataextraction_enrichment/**'
+      - 'services/entity-resolution/src/dataextraction_entity_resolution/normalization/**'
+      - 'services/entity-resolution/src/dataextraction_entity_resolution/matching/**'
+      - 'services/entity-resolution/src/dataextraction_entity_resolution/application/resolve_company.py'
+      - 'services/entity-resolution/src/dataextraction_entity_resolution/public.py'
+      - 'services/entity-resolution/src/dataextraction_entity_resolution/domain/merge_policy.py'
+      - 'services/validation/src/dataextraction_validation/**'
+      - 'services/master-data/src/dataextraction_master_data/publication/version_control.py'
+      - 'services/master-data/src/dataextraction_master_data/publication/reconciliation.py'
+      - 'services/freshness/src/dataextraction_freshness/**'
+      - 'services/search-serving/src/dataextraction_search_serving/**'
       - 'configuration/**'
       - 'tests/unit/packages/core/**'
+      - 'tests/unit/test_validate_local_ready.py'
       - 'tests/unit/packages/infrastructure/database/**'
+      - 'tests/unit/packages/observability/test_safe_logging.py'
+      - 'tests/unit/services/discovery/test_source_checkpoint.py'
+      - 'tests/unit/services/enrichment/test_evidence_candidates.py'
+      - 'tests/unit/services/enrichment/test_taxonomy_mapping.py'
+      - 'tests/unit/services/enrichment/test_domain_assessment.py'
+      - 'tests/unit/services/entity_resolution/test_normalization.py'
+      - 'tests/unit/services/entity_resolution/test_candidate_generation.py'
+      - 'tests/unit/services/entity_resolution/test_enrichment_handoff.py'
+      - 'tests/unit/services/entity_resolution/test_deterministic_matcher.py'
+      - 'tests/unit/services/entity_resolution/test_cluster_guard.py'
+      - 'tests/unit/services/validation/test_quality_gate.py'
+      - 'tests/unit/services/validation/test_evidence_handoff.py'
+      - 'tests/unit/services/master_data/test_publication_idempotency.py'
+      - 'tests/unit/services/master_data/test_publication_reconciliation.py'
+      - 'tests/unit/services/freshness/test_field_state.py'
+      - 'tests/unit/services/search_serving/test_projection_fence.py'
       - 'apps/api/**'
       - 'workers/**'
       - 'contracts/**'
@@ -25,17 +56,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PYTHONPATH: packages/core/src:packages/infrastructure/src:workers/src:.
+      PYTHONPATH: packages/core/src:packages/infrastructure/src:packages/observability/src:services/discovery/src:services/enrichment/src:services/entity-resolution/src:services/validation/src:services/master-data/src:services/freshness/src:services/search-serving/src:workers/src:.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install PyYAML==6.0.1 psycopg2-binary==2.9.9 pytest==8.2.1 pytest-asyncio==0.23.7
+      - run: python -m pip install PyYAML==6.0.1 psycopg2-binary==2.9.9 jsonschema==4.26.0 pytest==8.2.1 pytest-asyncio==0.23.7
       - run: >-
           python -m pytest -q
           tests/unit/packages/core/configuration
+          tests/unit/test_validate_local_ready.py
           tests/unit/packages/infrastructure/database
+          tests/unit/packages/observability/test_safe_logging.py
+          tests/unit/services/discovery/test_source_checkpoint.py
+          tests/unit/services/enrichment/test_evidence_candidates.py
+          tests/unit/services/enrichment/test_taxonomy_mapping.py
+          tests/unit/services/enrichment/test_domain_assessment.py
+          tests/unit/services/entity_resolution/test_normalization.py
+          tests/unit/services/entity_resolution/test_candidate_generation.py
+          tests/unit/services/entity_resolution/test_enrichment_handoff.py
+          tests/unit/services/entity_resolution/test_deterministic_matcher.py
+          tests/unit/services/entity_resolution/test_cluster_guard.py
+          tests/unit/services/validation/test_quality_gate.py
+          tests/unit/services/validation/test_evidence_handoff.py
+          tests/unit/services/master_data/test_publication_idempotency.py
+          tests/unit/services/master_data/test_publication_reconciliation.py
+          tests/unit/services/freshness/test_field_state.py
+          tests/unit/services/search_serving/test_projection_fence.py
           tests/unit/packages/infrastructure/test_foundation_utilities.py
           tests/integration/test_local_foundation_bootstrap.py
           tests/integration/test_local_compose_definition.py

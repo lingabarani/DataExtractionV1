@@ -18,9 +18,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     bootstrap = WorkerBootstrap.load(args.configuration_dir, args.pool_config)
-    snapshot = bootstrap.start()
-    print(f"worker_state={snapshot.state} registered_pools={snapshot.registered_pools}")
-    return 0 if snapshot.ready else 1
+    snapshot = bootstrap.validate_configuration()
+    print(
+        f"configuration_validated=true configured_pools={snapshot.configured_pools} "
+        f"registered_pools={snapshot.registered_pools} worker_ready={str(snapshot.ready).lower()}"
+    )
+    return 0
 
 
 if __name__ == "__main__":

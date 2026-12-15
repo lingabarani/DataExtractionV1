@@ -33,7 +33,15 @@ class PostgresUnitOfWork:
             raise UnitOfWorkStateError("Unit of work is already active")
         self._connection_context = self._pool.connection()
         self._connection = self._connection_context.__enter__()
-        self._connection.set_session(readonly=self._readonly, autocommit=False)
+        try:
+            self._connection.set_session(readonly=self._readonly, autocommit=False)
+        except BaseException as error:
+            try:
+                self._connection_context.__exit__(type(error), error, error.__traceback__)
+            finally:
+                self._connection_context = None
+                self._connection = None
+            raise
         self._committed = False
         return self
 

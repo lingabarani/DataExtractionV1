@@ -17,8 +17,9 @@ class HealthState(StrEnum):
 class HealthSnapshot:
     state: HealthState
     registered_pools: int
+    configured_pools: int
     detail: str = ""
 
     @property
     def ready(self) -> bool:
-        return self.state is HealthState.READY
+        return self.state is HealthState.READY and self.registered_pools > 0

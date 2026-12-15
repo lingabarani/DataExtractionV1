@@ -150,3 +150,9 @@ Migration 026 adds checkpoint columns missing from the original migration 006 ta
 ## Migration runner concurrency
 
 The central runner takes a nonblocking PostgreSQL session advisory lock before reading the migration ledger and releases it after success or failure. Run migrations using a direct PostgreSQL connection (not a transaction-mode PgBouncer endpoint). A failed unlock closes the session before pool release. Legacy standalone runners do not yet participate in this lock; do not run them concurrently. Historical transaction boundaries and the complete bootstrap chain still require qualification.
+
+## Target PostgreSQL connection foundation
+
+`packages/infrastructure/src/dataextraction_infrastructure/database/` provides a bounded process-local connection pool, transaction context and explicit-commit unit of work for target services. Configuration controls minimum and maximum pool size, connection and acquisition timeouts, statement and lock timeouts, and application name. A borrower returns a clean session; exhausted pools time out, and a pool with active borrowers refuses to close. Failed unit-of-work setup releases its connection.
+
+This foundation has unit coverage and a local read-only PostgreSQL transaction smoke check. Target services have not yet been migrated to these interfaces. Production TLS/CA configuration, least-privilege roles, full migration compatibility and workload-specific connection budgets remain P0 acceptance work.

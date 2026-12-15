@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Optional, List
 
 
-@dataclass
+@dataclass(frozen=True)
 class USSourceConfig:
     key: str
     name: str
@@ -16,7 +16,7 @@ class USSourceConfig:
     api_key_env: Optional[str] = None
     rate_limit_rps: float = 2.0
     max_records: Optional[int] = None
-    enabled: bool = True
+    enabled: bool = False
     provides_executives: bool = False
     priority: int = 1  # 1=highest
     description: str = ""

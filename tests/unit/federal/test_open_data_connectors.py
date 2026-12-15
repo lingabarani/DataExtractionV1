@@ -17,18 +17,6 @@ from packages.scrapers.us_enrichment.connectors.usgs_client import USGSClient
 from packages.scrapers.us_enrichment.connectors.sam_client import SamGovClient
 
 
-def test_api_keys_loaded_in_settings():
-    """Verifies that all 8 API keys are successfully loaded from environment / settings."""
-    assert settings.CENSUS_DATA_API_KEY == "cb6683ac6176d2a4a41bca4f45c6b78e8c7387da"
-    assert settings.DATA_GOV_API_KEY == "dWqhICx4uOPUbUvySbaAqoR1kJBFsah73yUkEYkw"
-    assert settings.BLS_API_KEY == "ddeaff94eb0c444897b6e41af7aead1a"
-    assert settings.OPENFDA_API_KEY == "AX6Nh9Xb6krpzg9phodb6ogZ9aq2WzAzqjkgV2sd"
-    assert settings.BEA_DATA_API_KEY == "240FF73B-E43E-48B0-ACBF-1876ACF8C51A"
-    assert settings.EIA_API_KEY == "ItCVOdtJMSdwLGY2leDJH3U8s3LU4N1JxaJBK77A"
-    assert settings.USGS_WATER_API_KEY == "AXr8mTNpL6xIkSPiVRXWR4KHM61JSXb7Er6I03dY"
-    assert settings.SAM_GOV_API_KEY == "SAM-40645f36-37cf-4acc-8551-13c452896c05"
-
-
 def test_census_client_parsing():
     client = CensusClient()
     assert client.api_key == settings.CENSUS_DATA_API_KEY
@@ -85,9 +73,7 @@ def test_bls_client_parsing():
             "series": [
                 {
                     "seriesID": "CEU0000000001",
-                    "data": [
-                        {"year": "2023", "period": "M01", "periodName": "January", "value": "155000"}
-                    ],
+                    "data": [{"year": "2023", "period": "M01", "periodName": "January", "value": "155000"}],
                 }
             ]
         }
@@ -161,9 +147,7 @@ def test_usgs_client_parsing():
                     "sourceInfo": {
                         "siteName": "COLORADO RIVER AT AUSTIN, TX",
                         "siteCode": [{"value": "08158000"}],
-                        "geoLocation": {
-                            "geogLocation": {"latitude": 30.25, "longitude": -97.74}
-                        },
+                        "geoLocation": {"geogLocation": {"latitude": 30.25, "longitude": -97.74}},
                     }
                 }
             ]
@@ -206,4 +190,3 @@ def test_datagov_client_parsing():
 def test_sam_client_api_key_initialization():
     client = SamGovClient()
     assert client.api_key == settings.SAM_GOV_API_KEY
-

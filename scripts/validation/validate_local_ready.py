@@ -13,8 +13,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = (
+    "tests/unit/test_validate_local_ready.py",
     "tests/unit/packages/core/configuration",
     "tests/unit/packages/infrastructure",
+    "tests/unit/packages/observability/test_safe_logging.py",
+    "tests/unit/services/discovery/test_source_checkpoint.py",
+    "tests/unit/services/enrichment/test_evidence_candidates.py",
+    "tests/unit/services/enrichment/test_taxonomy_mapping.py",
+    "tests/unit/services/enrichment/test_domain_assessment.py",
+    "tests/unit/services/entity_resolution/test_normalization.py",
+    "tests/unit/services/entity_resolution/test_candidate_generation.py",
+    "tests/unit/services/entity_resolution/test_enrichment_handoff.py",
+    "tests/unit/services/entity_resolution/test_deterministic_matcher.py",
+    "tests/unit/services/entity_resolution/test_cluster_guard.py",
+    "tests/unit/services/validation/test_quality_gate.py",
+    "tests/unit/services/validation/test_evidence_handoff.py",
+    "tests/unit/services/master_data/test_publication_idempotency.py",
+    "tests/unit/services/master_data/test_publication_reconciliation.py",
+    "tests/unit/services/freshness/test_field_state.py",
+    "tests/unit/services/search_serving/test_projection_fence.py",
     "tests/unit/workers",
     "tests/contract",
     "tests/architecture",
@@ -57,7 +74,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.env_file is not None and not args.env_file.is_file():
         parser.error("--env-file must refer to an existing file")
     environment = os.environ.copy()
-    paths = [str(ROOT / path) for path in ("packages/core/src", "packages/infrastructure/src", "workers/src", ".")]
+    paths = [
+        str(ROOT / path)
+        for path in (
+            "packages/core/src",
+            "packages/infrastructure/src",
+            "packages/observability/src",
+            "services/discovery/src",
+            "services/enrichment/src",
+            "services/entity-resolution/src",
+            "services/validation/src",
+            "services/master-data/src",
+            "services/freshness/src",
+            "services/search-serving/src",
+            "workers/src",
+            ".",
+        )
+    ]
     existing = environment.get("PYTHONPATH")
     environment["PYTHONPATH"] = os.pathsep.join(paths + ([existing] if existing else []))
     with tempfile.TemporaryDirectory(prefix=".local-verify-", dir=ROOT) as temporary:
@@ -93,9 +126,25 @@ def main(argv: list[str] | None = None) -> int:
             for name in ("postgres", "temporal")
         ):
             raise RuntimeError("PostgreSQL and Temporal must both be running and healthy")
+        query = _run_docker(
+            [
+                *compose,
+                "exec",
+                "-T",
+                "postgres",
+                "sh",
+                "-c",
+                'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -A -t -v ON_ERROR_STOP=1 '
+                '-h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1"',
+            ],
+            environment=environment,
+        )
+        if query.returncode != 0 or query.stdout.strip() != "1":
+            raise RuntimeError("PostgreSQL read-only query failed")
     except (OSError, subprocess.TimeoutExpired, ValueError, RuntimeError) as error:
         print(f"LIVE_SERVICES_UNAVAILABLE: {error}", file=sys.stderr)
         return 2
+    print("LOCAL_POSTGRES_QUERY=passed")
     print("LOCAL_FOUNDATION_SERVICES=healthy")
     return 0
 

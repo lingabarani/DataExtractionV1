@@ -1,13 +1,14 @@
 """
-OpenDirectories 12M+ Business REST API Connector (Ported from opendirectories-mcp).
+OpenDirectories business REST API connector.
 Source: https://oclajxwxyxorlfhahoqj.supabase.co/rest/v1/providers
 Coverage: 12M+ verified business records across 10 countries and 19 directories.
 US Directories: us-healthcare, us-nonprofits, us-carriers, us-schools.
 Provides: Legal Business Name, Phone, Website, Physical Address, City, State, Postcode,
           Google Rating, Google Review Count, Quality Score, Profile Completeness.
-No API key cost required. Uses public regional Supabase REST service headers.
+Requires an approved source policy and an externally configured credential.
 """
 
+import os
 import time
 import requests
 from datetime import datetime, timezone
@@ -15,15 +16,8 @@ from typing import List, Dict, Any, Optional
 from ..models.company import USCanonicalCompany, USAddress, USPhoneItem
 from ..models.source_record import SourceProvenanceRecord, RawSourcePayload
 
-try:
-    from botasaurus.request import request as bt_request, Request as BtRequest
-    HAS_BOTASAURUS = True
-except ImportError:
-    HAS_BOTASAURUS = False
-
 # Open Regional Supabase REST Endpoints
 SUPABASE_URL = "https://oclajxwxyxorlfhahoqj.supabase.co/rest/v1/providers"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9jbGFqeHd4eXhvcmxmaGFob3FqIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3MTg0NjgxNCwiZXhwIjoyMDg3NDIyODE0fQ.dQkzSIwe5AH18WB9NCEI10suSGb9l8Vn0epx4BZ840E"
 
 PUBLIC_FIELDS = (
     "id,name,slug,description,phone,website,"
@@ -38,24 +32,6 @@ DIRECTORY_INDUSTRY_MAP = {
     "us-schools": ("Educational Institutions", "611110"),
 }
 
-if HAS_BOTASAURUS:
-    @bt_request(cache=True, parallel=4, output=None, raise_exception=False)
-    def fetch_opendirectories_providers_botasaurus(request: BtRequest, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Botasaurus @request decorated fetcher for OpenDirectories Supabase API."""
-        headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Accept": "application/json",
-            "Prefer": "count=exact",
-        }
-        try:
-            response = request.get(SUPABASE_URL, params=params, headers=headers, timeout=10)
-            if response.status_code == 200:
-                return {"items": response.json()}
-        except Exception:
-            pass
-        return {"items": []}
-
 
 class OpenDirectoriesClient:
     """
@@ -66,33 +42,35 @@ class OpenDirectoriesClient:
     SOURCE_NAME = "OpenDirectories 12M+ Business Registry"
 
     def __init__(self, rate_limit_rps: float = 3.0):
+        if rate_limit_rps <= 0:
+            raise ValueError("rate_limit_rps must be positive")
         self.delay = 1.0 / rate_limit_rps
         self.session = requests.Session()
-        self.session.headers.update({
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Accept": "application/json",
-            "Prefer": "count=exact",
-        })
+        self.session.headers.update(
+            {
+                "Accept": "application/json",
+                "Prefer": "count=exact",
+            }
+        )
 
     def _get(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Execute GET query to Supabase REST API."""
-        if HAS_BOTASAURUS:
-            try:
-                res = fetch_opendirectories_providers_botasaurus(params)
-                if res and "items" in res:
-                    return res["items"]
-            except Exception:
-                pass
-
+        key = os.getenv("OPENDIRECTORIES_API_KEY")
+        if not key:
+            raise RuntimeError("OpenDirectories credential is not configured")
         time.sleep(self.delay)
-        try:
-            r = self.session.get(SUPABASE_URL, params=params, timeout=15)
-            if r.status_code == 200:
-                return r.json()
-        except Exception:
-            pass
-        return []
+        response = self.session.get(
+            SUPABASE_URL,
+            params=params,
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=15,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        items = response.json()
+        if not isinstance(items, list):
+            raise ValueError("OpenDirectories returned an unexpected response shape")
+        return items
 
     def fetch_businesses(
         self,
@@ -124,13 +102,15 @@ class OpenDirectoriesClient:
         payloads = []
         for item in items[:max_records]:
             bid = str(item.get("id", "")).strip()
-            payloads.append(RawSourcePayload(
-                source=self.SOURCE_KEY,
-                source_record_id=f"OD_{bid}",
-                source_url=item.get("website") or f"https://opendirectories.org/business/{bid}",
-                raw_data=item,
-                retrieved_at=now,
-            ))
+            payloads.append(
+                RawSourcePayload(
+                    source=self.SOURCE_KEY,
+                    source_record_id=f"OD_{bid}",
+                    source_url=item.get("website") or f"https://opendirectories.org/business/{bid}",
+                    raw_data=item,
+                    retrieved_at=now,
+                )
+            )
 
         return payloads
 
@@ -170,6 +150,7 @@ class OpenDirectoriesClient:
             phones.append(USPhoneItem(value=clean_ph, source=self.SOURCE_KEY, type="OFFICE"))
 
         from ..pipeline.deduplication import generate_us_company_id
+
         company_id = generate_us_company_id(
             ein=None,
             legal_name=legal_name,
@@ -244,6 +225,7 @@ def _extract_domain(url: str) -> str:
         return ""
     try:
         from urllib.parse import urlparse
+
         parsed = urlparse(url)
         domain = parsed.netloc or parsed.path
         return domain.replace("www.", "").lower().strip("/")
@@ -264,19 +246,57 @@ def _normalize_name(name: str) -> str:
 
 def _state_code_to_name(code: str) -> str:
     STATE_MAP = {
-        "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
-        "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
-        "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
-        "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas",
-        "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
-        "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi",
-        "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
-        "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
-        "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma",
-        "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
-        "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah",
-        "VT": "Vermont", "VA": "Virginia", "WA": "Washington", "WV": "West Virginia",
-        "WI": "Wisconsin", "WY": "Wyoming", "DC": "District of Columbia",
+        "AL": "Alabama",
+        "AK": "Alaska",
+        "AZ": "Arizona",
+        "AR": "Arkansas",
+        "CA": "California",
+        "CO": "Colorado",
+        "CT": "Connecticut",
+        "DE": "Delaware",
+        "FL": "Florida",
+        "GA": "Georgia",
+        "HI": "Hawaii",
+        "ID": "Idaho",
+        "IL": "Illinois",
+        "IN": "Indiana",
+        "IA": "Iowa",
+        "KS": "Kansas",
+        "KY": "Kentucky",
+        "LA": "Louisiana",
+        "ME": "Maine",
+        "MD": "Maryland",
+        "MA": "Massachusetts",
+        "MI": "Michigan",
+        "MN": "Minnesota",
+        "MS": "Mississippi",
+        "MO": "Missouri",
+        "MT": "Montana",
+        "NE": "Nebraska",
+        "NV": "Nevada",
+        "NH": "New Hampshire",
+        "NJ": "New Jersey",
+        "NM": "New Mexico",
+        "NY": "New York",
+        "NC": "North Carolina",
+        "ND": "North Dakota",
+        "OH": "Ohio",
+        "OK": "Oklahoma",
+        "OR": "Oregon",
+        "PA": "Pennsylvania",
+        "RI": "Rhode Island",
+        "SC": "South Carolina",
+        "SD": "South Dakota",
+        "TN": "Tennessee",
+        "TX": "Texas",
+        "UT": "Utah",
+        "VT": "Vermont",
+        "VA": "Virginia",
+        "WA": "Washington",
+        "WV": "West Virginia",
+        "WI": "Wisconsin",
+        "WY": "Wyoming",
+        "DC": "District of Columbia",
     }
     return STATE_MAP.get(code.upper(), code)
 
