@@ -2,7 +2,8 @@
   "name": "dataextraction-monorepo",
   "private": true,
   "scripts": {
-    "typecheck": "pnpm --filter @dataextraction/web typecheck",
-    "build": "pnpm --filter @dataextraction/web build"
+    "typecheck": "npm --prefix apps/customer-portal run typecheck && npm --prefix apps/admin-portal run typecheck",
+    "lint": "npm --prefix apps/customer-portal run lint && npm --prefix apps/admin-portal run lint",
+    "build": "npm --prefix apps/customer-portal run build && npm --prefix apps/admin-portal run build"
   }
 }

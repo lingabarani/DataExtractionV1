@@ -19,31 +19,14 @@ interface WorkingLayerMonitorProps {
   telemetry?: WorkingLayerTelemetry;
 }
 
-const DEFAULT_WORKING_LAYER: WorkingLayerTelemetry = {
-  working_orgs_count: 210950,
-  working_emails_count: 580200,
-  working_persons_count: 340100,
-  clusters_distribution: {
-    single_source: 84200,
-    multi_source: 118400,
-    conflict_resolved: 8350,
-  },
-  email_tiers: {
-    tier1_deliverable: 512400,
-    tier2_catch_all: 48900,
-    tier3_disposable: 12500,
-    tier4_invalid: 5200,
-    tier5_spam_trap: 1200,
-  },
-  executive_depth: {
-    c_level: 92400,
-    vp: 114200,
-    director: 89500,
-    manager: 44000,
-  },
-};
-
-export function WorkingLayerMonitor({ telemetry = DEFAULT_WORKING_LAYER }: WorkingLayerMonitorProps) {
+export function WorkingLayerMonitor({ telemetry }: WorkingLayerMonitorProps) {
+  if (!telemetry) {
+    return (
+      <div className="rounded-xl border border-dashed border-border/70 bg-card p-6 text-center text-sm text-muted-foreground">
+        Working layer telemetry is unavailable. Connect the API and Temporal runtime to view live counts.
+      </div>
+    );
+  }
   const totalEmails = Object.values(telemetry.email_tiers).reduce((a, b) => a + b, 0);
   const totalExecs = Object.values(telemetry.executive_depth).reduce((a, b) => a + b, 0);
   const totalClusters = Object.values(telemetry.clusters_distribution).reduce((a, b) => a + b, 0);

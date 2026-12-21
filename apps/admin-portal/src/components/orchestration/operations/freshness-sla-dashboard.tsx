@@ -23,49 +23,18 @@ interface FreshnessSLADashboardProps {
   isTriggering?: boolean;
 }
 
-const DEFAULT_FRESHNESS: FreshnessSLATelemetry = {
-  website_30d: {
-    sla_window: "Website & Domain (30 Days)",
-    target_hours: 720,
-    total_records: 210838,
-    compliant_records: 198200,
-    stale_records: 12638,
-    compliance_pct: 94.0,
-  },
-  email_90d: {
-    sla_window: "Email Deliverability (90 Days)",
-    target_hours: 2160,
-    total_records: 580200,
-    compliant_records: 562400,
-    stale_records: 17800,
-    compliance_pct: 96.9,
-  },
-  executive_90d: {
-    sla_window: "Executive Employment (90 Days)",
-    target_hours: 2160,
-    total_records: 341200,
-    compliant_records: 324100,
-    stale_records: 17100,
-    compliance_pct: 95.0,
-  },
-  domain_gov_48d: {
-    sla_window: "Government & Reg Registry (48 Days)",
-    target_hours: 1152,
-    total_records: 200147,
-    compliant_records: 195400,
-    stale_records: 4747,
-    compliance_pct: 97.6,
-  },
-  overall_sla_score: 95.8,
-  revalidation_scheduler_active: true,
-  next_scheduled_run: "2026-11-06T00:00:00Z",
-};
-
 export function FreshnessSLADashboard({
-  telemetry = DEFAULT_FRESHNESS,
+  telemetry,
   onTriggerRevalidation,
   isTriggering = false,
 }: FreshnessSLADashboardProps) {
+  if (!telemetry) {
+    return (
+      <div className="rounded-xl border border-dashed border-border/70 bg-card p-6 text-center text-sm text-muted-foreground">
+        Freshness SLA telemetry is unavailable. Connect the API and scheduler to view live compliance metrics.
+      </div>
+    );
+  }
   const slots = [
     { ...telemetry.website_30d, icon: Globe2, color: "text-blue-500" },
     { ...telemetry.email_90d, icon: Mail, color: "text-emerald-500" },

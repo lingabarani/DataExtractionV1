@@ -104,7 +104,10 @@ function NavLink({
   const pathname = usePathname();
   const isActive =
     pathname === item.href ||
-    (item.href !== "/dashboard" && item.href !== "/settings" && pathname.startsWith(item.href));
+    (item.href !== "/dashboard" &&
+      item.href !== "/settings" &&
+      item.href !== "/chat" &&
+      pathname.startsWith(item.href + "/"));
 
   const Icon = item.icon;
 

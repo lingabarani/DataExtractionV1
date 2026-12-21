@@ -53,19 +53,15 @@ export interface PlatformKPIMetrics {
 // ── In-Memory Global SWR Cache ───────────────────────────────────────────────
 const GLOBAL_TELEMETRY_CACHE = {
   header: {
-    platform_status: "ONLINE",
-    temporal_status: "DURABLE",
-    database_status: "CONNECTED",
-    opensearch_status: "SYNCED",
-    onereach_status: "IDLE",
+    platform_status: "UNKNOWN",
+    temporal_status: "UNKNOWN",
+    database_status: "UNKNOWN",
+    opensearch_status: "UNKNOWN",
+    onereach_status: "UNKNOWN",
     onereach_delivered: 0,
     active_workflows: 0,
     pending_workflows: 0,
-    last_successful_run: {
-      timestamp: new Date().toISOString(),
-      duration_sec: 0,
-      certified_records: 0,
-    },
+    last_successful_run: undefined,
     engine: "TEMPORAL_DURABLE",
   } as HeaderTelemetry,
 
@@ -85,17 +81,9 @@ const GLOBAL_TELEMETRY_CACHE = {
     onereach_deliveries: 0,
   } as PlatformKPIMetrics,
 
-  queues: [
-    { id: "registry-ingestion-queue", name: "dataextraction-registry-v1", agent: "Agent 1: Registry Harvester", workers: 8, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "NOMINAL" as const },
-    { id: "geospatial-domain-queue", name: "dataextraction-geospatial-v1", agent: "Agent 2: Spatial & Domain Harvester", workers: 6, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "NOMINAL" as const },
-    { id: "identity-clustering-queue", name: "dataextraction-identity-v1", agent: "Agent 3: Identity & Splink 5.0", workers: 4, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "NOMINAL" as const },
-    { id: "email-enrichment-queue", name: "dataextraction-email-v1", agent: "Agent 7: Email Discovery & Validation", workers: 12, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "IDLE" as const },
-    { id: "executive-contact-queue", name: "dataextraction-executive-v1", agent: "Agent 4: Executive Discovery", workers: 8, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "IDLE" as const },
-    { id: "governance-quality-queue", name: "dataextraction-governance-v1", agent: "Agent 5: Governance & Certification", workers: 6, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "IDLE" as const },
-    { id: "search-persistence-queue", name: "dataextraction-search-v1", agent: "Agent 6: Search, CDC & OneReach", workers: 4, pending: 0, running: 0, completed: 0, failed: 0, retrying: 0, avg_wait_ms: 0, status: "IDLE" as const },
-  ] as QueueTelemetryItem[],
+  queues: [] as QueueTelemetryItem[],
 
-  lastFetched: Date.now(),
+  lastFetched: 0,
 };
 
 /**

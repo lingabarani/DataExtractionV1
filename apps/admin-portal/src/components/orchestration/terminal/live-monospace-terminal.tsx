@@ -24,81 +24,8 @@ interface LiveMonospaceTerminalProps {
   workflowId?: string | null;
 }
 
-const DEFAULT_LOGS: TerminalLogEntry[] = [
-  {
-    id: "log_01",
-    timestamp: "2026-11-05T07:13:00.120Z",
-    agent: "SAGA MONITOR",
-    message: "Initializing Master 8-Stage Saga Orchestrator (Temporal Durable Mode)",
-    type: "info",
-  },
-  {
-    id: "log_02",
-    timestamp: "2026-11-05T07:13:01.440Z",
-    agent: "Agent 1: Registry Harvester",
-    message: "Ingesting 200,147 records from SEC EDGAR, CMS NPI, SAM.gov, FDIC into staging_dataextraction.staging_companies",
-    type: "info",
-  },
-  {
-    id: "log_03",
-    timestamp: "2026-11-05T07:13:03.110Z",
-    agent: "Agent 2: Spatial & Domain Harvester",
-    message: "Geocoding 10,691 locations via OSM Quadtree and resolving corporate domains",
-    type: "info",
-  },
-  {
-    id: "log_04",
-    timestamp: "2026-11-05T07:13:05.800Z",
-    agent: "Agent 3: Identity Resolution",
-    message: "Executing Splink 5.0 Fellegi-Sunter clustering on DuckDB — isolated into working_organizations (52,661 clusters)",
-    type: "info",
-  },
-  {
-    id: "log_05",
-    timestamp: "2026-11-05T07:13:08.200Z",
-    agent: "Agent 7: Email Discovery & 5-Tier",
-    message: "5-Tier email enrichment complete: verified 57,160 RFC 5322 deliverable emails into working_emails",
-    type: "info",
-  },
-  {
-    id: "log_06",
-    timestamp: "2026-11-05T07:13:10.950Z",
-    agent: "Agent 4: Executive Discovery",
-    message: "Extracted 64,759 decision makers and resolved 79,601 career hierarchy edges into working_persons",
-    type: "info",
-  },
-  {
-    id: "log_07",
-    timestamp: "2026-11-05T07:13:13.400Z",
-    agent: "Agent 5: Governance & Certification",
-    message: "Bayesian quality scoring complete: Quality Avg 94.2, Trust 0.91, OFAC/PEP Sanctions 100% CLEAR",
-    type: "info",
-  },
-  {
-    id: "log_08",
-    timestamp: "2026-11-05T07:13:14.050Z",
-    agent: "PROMOTION GATE",
-    message: "ATOMIC PROMOTION: Committing 210,838 certified records from working layer to master_dataextraction Vault",
-    type: "done",
-  },
-  {
-    id: "log_09",
-    timestamp: "2026-11-05T07:13:15.520Z",
-    agent: "Agent 6: CDC, Search & OneReach",
-    message: "OpenSearch 2.x CDC projection synced (210,838 docs). OneReach outbound webhook stream initialized and ready for dispatch.",
-    type: "done",
-  },
-  {
-    id: "log_10",
-    timestamp: "2026-11-05T07:13:16.100Z",
-    agent: "SAGA MONITOR",
-    message: "Master Orchestrator Saga COMPLETED successfully in 16.1s. Single source of truth Vault certified.",
-    type: "done",
-  },
-];
-
 export function LiveMonospaceTerminal({
-  logs = DEFAULT_LOGS,
+  logs = [],
   onClearLogs,
   workflowId,
 }: LiveMonospaceTerminalProps) {
@@ -110,7 +37,7 @@ export function LiveMonospaceTerminal({
 
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
 
-  const displayLogs = logs.length > 0 ? logs : DEFAULT_LOGS;
+  const displayLogs = logs;
 
   // Filter logs
   const filteredLogs = useMemo(() => {

@@ -185,32 +185,15 @@ export function ContextualChatDrawer({
 
       let finalReply = "";
       if (currentSid) {
-        try {
-          const res = await api.post<any>(`/v1/chat/sessions/${currentSid}/messages`, {
-            content: text,
-            company_context: companyContextPayload,
-          }, { timeoutMs: 35000 });
-          finalReply = res?.content || res?.answer || "";
-        } catch (mErr) {
-          // Fallback to local structured generator
-        }
+        const res = await api.post<{ content?: string; answer?: string }>(`/v1/chat/sessions/${currentSid}/messages`, {
+          content: text,
+          company_context: companyContextPayload,
+        }, { timeoutMs: 35000 });
+        finalReply = res?.content || res?.answer || "";
       }
 
       if (!finalReply) {
-        finalReply = generateSmartContextualReply(
-          text,
-          activeName,
-          activeIndustry,
-          activeDomain,
-          company?.overview,
-          company?.services_provided,
-          company?.b2b_intelligence?.detected_technologies,
-          company?.b2b_intelligence?.primary_cloud,
-          company?.b2b_intelligence?.primary_crm,
-          company?.reviews?.average_rating,
-          company?.reviews?.total_scraped,
-          company?.trust_and_compliance?.ssl_valid,
-        );
+        finalReply = "Assistant response is temporarily unavailable. Verify that the backend chat service and database are running.";
       }
 
       setMessages((prev) =>
@@ -218,25 +201,15 @@ export function ContextualChatDrawer({
           msg.id === assistantMsgId ? { ...msg, content: finalReply } : msg
         )
       );
-    } catch (err: any) {
-      const fallbackReply = generateSmartContextualReply(
-        text,
-        activeName,
-        activeIndustry,
-        activeDomain,
-        company?.overview,
-        company?.services_provided,
-        company?.b2b_intelligence?.detected_technologies,
-        company?.b2b_intelligence?.primary_cloud,
-        company?.b2b_intelligence?.primary_crm,
-        company?.reviews?.average_rating,
-        company?.reviews?.total_scraped,
-        company?.trust_and_compliance?.ssl_valid,
-      );
+    } catch {
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantMsgId
-            ? { ...msg, content: fallbackReply }
+            ? {
+                ...msg,
+                content:
+                  "Unable to reach the DataExtraction chat service. No synthetic answer was generated. Check API connectivity and try again.",
+              }
             : msg
         )
       );

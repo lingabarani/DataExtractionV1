@@ -18,25 +18,16 @@ interface PromotionGateFunnelProps {
   telemetry?: PromotionGateTelemetry;
 }
 
-const DEFAULT_PROMOTION_TELEMETRY: PromotionGateTelemetry = {
-  total_candidates: 224500,
-  quality_passed: 218900,
-  trust_passed: 212400,
-  sanctions_cleared: 210838,
-  promoted_to_master: 210838,
-  quarantined_count: 13662,
-  conversion_rate_pct: 93.9,
-  rejection_breakdown: {
-    low_quality: 5600,
-    low_trust: 6500,
-    sanction_match: 120,
-    schema_violation: 1442,
-  },
-};
-
 export function PromotionGateFunnel({
-  telemetry = DEFAULT_PROMOTION_TELEMETRY,
+  telemetry,
 }: PromotionGateFunnelProps) {
+  if (!telemetry) {
+    return (
+      <div className="rounded-xl border border-dashed border-border/70 bg-card p-6 text-center text-sm text-muted-foreground">
+        Promotion gate telemetry is unavailable. Connect the API and governance worker to view live counts.
+      </div>
+    );
+  }
   const steps = [
     {
       title: "Candidate Working Records",

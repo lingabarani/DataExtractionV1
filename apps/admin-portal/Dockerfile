@@ -31,11 +31,11 @@ COPY --from=builder --chown=dataextraction:dataextraction /app/.next/static ./.n
 
 USER dataextraction
 
-EXPOSE 3000
-ENV PORT=3000
+EXPOSE 3001
+ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD wget -qO- http://localhost:3000/api/health 2>/dev/null || exit 1
+    CMD wget -qO- http://localhost:3001/api/health 2>/dev/null || exit 1
 
 CMD ["node", "server.js"]

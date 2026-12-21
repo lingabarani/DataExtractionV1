@@ -10,7 +10,7 @@ export async function GET() {
   return NextResponse.json(
     {
       status: "ok",
-      service: "dataextraction-frontend",
+      service: "dataextraction-customer-portal",
       timestamp: new Date().toISOString(),
       uptime_seconds: process.uptime(),
     },

@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+const API = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api").replace(/\/+$/, "");
 export const TOKEN_KEY = "dataextraction_token";
 export const USER_KEY = "dataextraction_user";
 const LEGACY_TOKEN_KEYS = ["oneextraction_token", "prospex_token"];

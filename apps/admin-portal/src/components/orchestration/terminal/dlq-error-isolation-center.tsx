@@ -31,82 +31,8 @@ interface DLQErrorIsolationCenterProps {
   onDiscard?: (recordIds: (string | number)[]) => Promise<void>;
 }
 
-const DEFAULT_DLQ_RECORDS: DLQRecord[] = [
-  {
-    id: "dlq_001",
-    source_agent: "Agent 7: Email Discovery",
-    entity_type: "email",
-    record_identifier: "contact@defunctdomain-xyz.com",
-    error_reason: "SMTP handshake failed: 550 Mailbox unavailable or connection dropped",
-    error_category: "SMTP_TIMEOUT",
-    quarantined_at: "2026-11-05T07:13:08Z",
-    retry_count: 3,
-    status: "PENDING",
-    payload: {
-      raw_email: "contact@defunctdomain-xyz.com",
-      domain: "defunctdomain-xyz.com",
-      mx_record: "mail.defunctdomain-xyz.com",
-      tier: 4,
-    },
-  },
-  {
-    id: "dlq_002",
-    source_agent: "Promotion Gate",
-    entity_type: "organization",
-    record_identifier: "Pacific Crest Holdings LLC",
-    error_reason: "Bayesian quality score below threshold: Quality=74 (minimum required: 80)",
-    error_category: "SCHEMA_VALIDATION",
-    quarantined_at: "2026-11-05T07:13:14Z",
-    retry_count: 0,
-    status: "PENDING",
-    payload: {
-      org_id: "org_work_88192a01",
-      name: "Pacific Crest Holdings LLC",
-      domain: null,
-      jurisdiction: "CA",
-      quality_score: 74,
-      trust_score: 0.82,
-    },
-  },
-  {
-    id: "dlq_003",
-    source_agent: "Agent 5: Governance",
-    entity_type: "person",
-    record_identifier: "Dmitri Volkov",
-    error_reason: "OFAC SDN Watchlist match: Potential Sanctions designation flag triggered",
-    error_category: "SANCTION_MATCH",
-    quarantined_at: "2026-11-05T07:13:13Z",
-    retry_count: 0,
-    status: "PENDING",
-    payload: {
-      person_id: "pers_work_119020ff",
-      full_name: "Dmitri Volkov",
-      role: "Board Member",
-      sanction_source: "OFAC_SDN_LIST",
-      confidence: 0.98,
-    },
-  },
-  {
-    id: "dlq_004",
-    source_agent: "Agent 3: Identity Resolution",
-    entity_type: "organization",
-    record_identifier: "Nexus Innovations Inc",
-    error_reason: "Unresolvable duplicate name collision: Splink match probability 0.52 (ambiguous)",
-    error_category: "COLLISION",
-    quarantined_at: "2026-11-05T07:13:05Z",
-    retry_count: 1,
-    status: "PENDING",
-    payload: {
-      org_id: "org_work_550012bc",
-      primary_name: "Nexus Innovations Inc",
-      conflicting_org_ids: ["org_work_550012bc", "org_work_994110ee"],
-      match_probability: 0.52,
-    },
-  },
-];
-
 export function DLQErrorIsolationCenter({
-  records = DEFAULT_DLQ_RECORDS,
+  records = [],
   onReplay,
   onDiscard,
 }: DLQErrorIsolationCenterProps) {
@@ -114,7 +40,7 @@ export function DLQErrorIsolationCenter({
   const [inspectRecord, setInspectRecord] = useState<DLQRecord | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const displayRecords = records.length > 0 ? records : DEFAULT_DLQ_RECORDS;
+  const displayRecords = records;
 
   const toggleSelectAll = () => {
     if (selectedIds.length === displayRecords.length) {
