@@ -256,15 +256,19 @@ def test_start_failures_and_duplicates_are_reported_not_raised():
     assert out["executed"] == [] and "duplicate" in out["rejected"][0]["rejected_because"]
 
 
-def test_running_workflow_lookup_failure_does_not_stop_the_cycle():
+def test_running_workflow_lookup_failure_fails_closed():
     async def broken():
         raise ConnectionError("temporal down")
     agent = AutonomyPlannerAgent(llm=FakePlannerLLM(Plan()), starter=lambda *a: None, running_fetcher=broken,
                                  signals_fn=lambda cfg: {}, save_fn=lambda rec: 1)
-    assert run(agent.run_cycle(dry_run=True))["status"] == "OK"
+    assert run(agent.run_cycle(dry_run=True))["status"] == "DEFERRED"
 
 
 def test_dry_run_default_follows_env(monkeypatch):
+    # Safe default when PLANNER_DRY_RUN is unset is dry-run=True (no autonomous workflow launches).
+    monkeypatch.delenv("PLANNER_DRY_RUN", raising=False)
+    assert ap.dry_run_default() is True
+    monkeypatch.setenv("PLANNER_DRY_RUN", "false")
     assert ap.dry_run_default() is False
     monkeypatch.setenv("PLANNER_DRY_RUN", "true")
     assert ap.dry_run_default() is True

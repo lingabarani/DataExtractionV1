@@ -38,7 +38,8 @@ def test_email_candidate_permutations():
 def test_company_domain_derivation():
     assert company_domain("https://www.carolinaeldercare.com/about") == "carolinaeldercare.com"
     assert company_domain("carolinaeldercare.com") == "carolinaeldercare.com"
-    assert company_domain("Carolina Elder Care") == "carolinaeldercare.com"
+    # Non-URL company names must NOT fabricate a guessed "{slug}.com" domain.
+    assert company_domain("Carolina Elder Care") is None
 
 
 def test_infer_email_entry_label_and_confidence(monkeypatch):

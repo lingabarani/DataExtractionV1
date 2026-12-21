@@ -75,7 +75,7 @@ Documented UI areas include:
 - conversational assistant,
 - export/download flows.
 
-Each portal currently has its own API client at `apps/customer-portal/src/lib/api.ts` and `apps/admin-portal/src/lib/api.ts`. Shared generated contracts and static-compatible deployment remain target architecture work.
+Each portal consumes shared UI primitives, theme controls, and API utilities from `packages/shared-ui/` (`@dataextraction/shared-ui`, 25 extracted files mapped via `tsconfig.json` paths and Next.js `externalDir`). Portal-specific modules remain inside `apps/customer-portal/src/` and `apps/admin-portal/src/`. Generated OpenAPI contracts and static-compatible deployment remain target architecture work.
 
 ## Temporal Orchestration
 
@@ -147,11 +147,15 @@ Documented components include:
 
 ## Persistence
 
-The documented implementation uses PostgreSQL 16 with PostGIS.
+Local workstation runtime (`127.0.0.1:5432/dataextraction`) uses **PostgreSQL 18.6** (Compose pins `postgis/postgis:16-3.4`; historical CI used `15-3.4`). The database currently contains 22 schemas: 13 schemas holding base tables and 7 schemas holding compatibility views (`kg_core`, `kg_resolution`, `kg_search`, `public`, `raw`, `staging`, `staging_dataextraction`).
 
-The architecture assessment references 23 migrations and schemas covering raw, staging, knowledge graph/master, discovery/chat, and operations concerns.
+The single git-tracked migration authority is `packages/infrastructure/migrations/` (`001`–`027`), executed through `packages/infrastructure/migration_manager.py`. See `docs/database/MIGRATION_RECONCILIATION_PLAN.md` for live dual-ledger reconciliation (`public.schema_migrations` vs deprecated `ops_dataextraction.schema_migrations`).
 
-The exact authoritative schema is the migration set in the current repository.
+## Configuration and Source Registry
+
+- `packages/infrastructure/config_manager.py` resolves settings with OS environment variables taking precedence over `.env` files (`load_dotenv(..., override=False)`).
+- Five shared YAML files (`agents.yaml`, `rate_limits.yaml`, `schedules.yaml`, `workers.yaml`, `temporal/dynamicconfig/development.yaml`) are mirrored in `config/` and `configuration/` and guarded against drift by `tests/architecture/test_config_and_migration_consistency.py`.
+- `packages/infrastructure/source_registry.py` exposes a unified read-only source catalog aggregating `US_SOURCES`, `services/discovery` `USA_OPEN_SOURCES`, and `config/mexico_sources.yaml` (all default-deny: `enabled=False`).
 
 ## Lakehouse / Object Storage
 

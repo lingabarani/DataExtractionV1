@@ -2,16 +2,16 @@
 
 ## Current Documented Database
 
-The DataExtraction architecture assessment documents PostgreSQL 16 with PostGIS as the primary relational database.
+The live local workstation database (`127.0.0.1:5432/dataextraction`) currently runs **PostgreSQL 18.6** (Windows), while `infra/docker-compose.yml` pins `postgis/postgis:16-3.4` and historical CI used `postgis/postgis:15-3.4`. Standardizing one major version across all environments remains an open release task.
 
-The assessment references a pool configuration and 23 SQL migrations.
-
-The migration directories are:
+There are **27 SQL migration files** (`001`–`027`) in the single git-tracked migration authority:
 
 ```text
-data/migrations/onprem-postgres/     # preferred by migration_manager.py
-packages/infrastructure/migrations/  # legacy fallback (23 SQL migrations)
+packages/infrastructure/migrations/   # authoritative (36 git-tracked files: 001–027 + legacy helpers)
+packages/infrastructure/migration_manager.py  # authoritative runner (writes public.schema_migrations)
 ```
+
+`data/migrations/onprem-postgres/` contains **0 git-tracked files** (ignored by `.gitignore`). `scripts/db/apply_kg_migration.py` is deprecated because it writes to a second ledger (`ops_dataextraction.schema_migrations`). See [MIGRATION_RECONCILIATION_PLAN.md](docs/database/MIGRATION_RECONCILIATION_PLAN.md) for the verified live ledger discrepancy (`public.schema_migrations`: `001`–`005` vs `ops_dataextraction.schema_migrations`: `001`–`021` + `022`–`027` untracked in both) and safe reconciliation/rollback procedure.
 
 ## Source of Truth
 

@@ -75,7 +75,7 @@ class TestFrontendNamespaceAndBrandIntegrity(unittest.TestCase):
         self.assertNotIn('localStorage.setItem(LEGACY_USER_KEY', content)
 
     def test_api_client_token_cleanliness(self):
-        api_client = self.frontend_dir / "src" / "lib" / "api.ts"
+        api_client = self.frontend_dir.parents[1] / "packages" / "shared-ui" / "src" / "lib" / "api.ts"
         self.assertTrue(api_client.exists())
         content = api_client.read_text(encoding="utf-8")
         self.assertTrue('TOKEN_KEY = "dataextraction_token"' in content or 'TOKEN_KEY = "oneextraction_token"' in content)

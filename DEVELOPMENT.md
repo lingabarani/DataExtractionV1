@@ -132,3 +132,39 @@ Before PR:
 ```
 
 Use exact repository commands from current tooling; do not invent commands if they are not configured.
+
+## Canonical Local Startup and Shutdown
+
+Two supported local modes exist. Do not mix ports (`5432` host PostgreSQL vs `5433` Compose PostgreSQL).
+
+### Mode A: Full Stack via Docker Compose (requires Docker Desktop running)
+
+```powershell
+# Start infrastructure, API, 8 agent workers, and both portals
+docker compose -f infra/docker-compose.yml up -d
+
+# Check status / health
+docker compose -f infra/docker-compose.yml ps
+
+# Shutdown (preserves volumes)
+docker compose -f infra/docker-compose.yml down
+```
+
+Note: `SearXNG` is currently a planned scaffold only (`services/discovery/.../searxng_client.py` is 1 line) and is **not** defined in `infra/docker-compose.yml`.
+
+### Mode B: Native Windows Dev (host PostgreSQL `:5432` + bundled `bin/temporal.exe`)
+
+```powershell
+# 1. Verify host PostgreSQL is listening on 5432 (configured via POSTGRES_PORT in .env)
+Test-NetConnection 127.0.0.1 -Port 5432
+
+# 2. Start in-memory Temporal dev server (port 7233, UI 8233)
+.\bin\temporal.exe server start-dev --port 7233 --ui-port 8233
+
+# 3. Start API + workers + portals using the validated PowerShell launcher
+.\start.ps1
+# or manage individual agents via:
+.\manage.ps1
+```
+
+Shutdown: Stop `start.ps1` / `manage.ps1` child processes (Ctrl+C or `Stop-Process`) and terminate `temporal.exe`. Both `start.ps1` and `manage.ps1` pass PowerShell AST syntax checks (0 parse errors).
