@@ -151,8 +151,13 @@ class TestMasterOrchestratorSaga(unittest.TestCase):
             orchestrator.resume()
             self.assertFalse(orchestrator._paused)
 
-            # 3. Cancel phase
+            # 3. Cancel single phase (must not cancel unrelated phases)
             orchestrator.cancel_phase("REGISTRY")
+            self.assertFalse(orchestrator._cancelled)
+            self.assertIn("REGISTRY", orchestrator._cancelled_phases)
+
+            # 4. Cancel all phases
+            orchestrator.cancel_phase("ALL")
             self.assertTrue(orchestrator._cancelled)
             self.assertIn("REGISTRY", orchestrator._cancelled_phases)
 

@@ -143,11 +143,13 @@ class MasterOrchestrator:
 
     @workflow.signal
     def cancel_phase(self, phase: str) -> None:
-        """Mark a specific phase or the entire saga as cancelled."""
-        workflow.logger.warning("CANCEL phase signal received for: %s", phase)
-        self._cancelled = True
-        self._cancelled_phases.add(phase.upper())
-        self._append_log("SAGA MONITOR", f"CANCEL signal received for phase: {phase}", "warning")
+        """Mark a specific phase or the entire saga ('ALL'/'*') as cancelled."""
+        phase_key = phase.strip().upper()
+        workflow.logger.warning("CANCEL phase signal received for: %s", phase_key)
+        if phase_key in ("ALL", "*"):
+            self._cancelled = True
+        self._cancelled_phases.add(phase_key)
+        self._append_log("SAGA MONITOR", f"CANCEL signal received for phase: {phase_key}", "warning")
 
     # ── Queries ───────────────────────────────────────────────────────────────
 
@@ -354,7 +356,7 @@ class MasterOrchestrator:
                     "status": normalized_status,
                     "duration_seconds": a8_result.get("duration_seconds", phase_dur),
                 }
-                for k in ("WEBSITE_INTELLIGENCE", "WEBSITE", "agent_8_website_intelligence", "enrichment"):
+                for k in ("WEBSITE_INTELLIGENCE", "WEBSITE", "agent_8_website_intelligence", "website_enrichment"):
                     self._phase_results[k] = res_payload
 
                 domains_ver = int(a8_result.get("domains_verified", 0) or 0)
@@ -380,7 +382,7 @@ class MasterOrchestrator:
             except Exception as exc:
                 phase_dur = round(max((self._safe_now() - phase_start).total_seconds(), 0.0), 2)
                 err_res = {"status": "FAILED", "error": str(exc), "duration_seconds": phase_dur}
-                for k in ("WEBSITE_INTELLIGENCE", "WEBSITE", "agent_8_website_intelligence", "enrichment"):
+                for k in ("WEBSITE_INTELLIGENCE", "WEBSITE", "agent_8_website_intelligence", "website_enrichment"):
                     self._phase_results[k] = err_res
                 workflow.logger.error("Phase 2.5 (Agent 8 Website) FAILED: %s", exc)
                 self._append_log("AGENT 8: WEBSITE", f"Phase 2.5 error: {exc}", "error")
@@ -451,7 +453,7 @@ class MasterOrchestrator:
                 for k in ("EMAIL_ENRICHMENT", "agent_7_email_enrichment", "email_enrichment"):
                     self._phase_results[k] = res_payload
                 self._metrics["emails_verified"] = emails_count
-                self._append_log("AGENT 7: EMAIL", f"Certified {emails_count:,} deliverable mailboxes in master registry. Confidence: 94%.", "telemetry")
+                self._append_log("AGENT 7: EMAIL", f"Certified {emails_count:,} deliverable mailboxes in master registry.", "telemetry")
             except Exception as exc:
                 err_res = {"status": "FAILED", "error": str(exc)}
                 for k in ("EMAIL_ENRICHMENT", "agent_7_email_enrichment", "email_enrichment"):

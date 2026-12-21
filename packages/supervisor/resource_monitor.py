@@ -26,13 +26,29 @@ class ResourceMonitor(BaseSupervisor):
     DB_POOL_CRITICAL_THRESHOLD = 0.95  # 95% utilization triggers pause
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        if config is None:
+            config = self._load_config()
         super().__init__(name="resource-monitor", config=config or {})
         self.throttle_threshold = float(self.config.get(
             "db_pool_throttle_threshold", self.DB_POOL_THROTTLE_THRESHOLD
         ))
         self.critical_threshold = float(self.config.get(
-            "db_pool_critical_threshold", self.DB_POOL_CRITICAL_THRESHOLD
+            "db_pool_alert_threshold",
+            self.config.get("db_pool_critical_threshold", self.DB_POOL_CRITICAL_THRESHOLD),
         ))
+
+    @staticmethod
+    def _load_config() -> dict:
+        from pathlib import Path
+        import yaml
+        cfg_path = Path(__file__).resolve().parents[2] / "config" / "agents.yaml"
+        try:
+            if cfg_path.exists():
+                data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+                return (data or {}).get("agents", {}).get("resource_manager", {})
+        except Exception as exc:
+            logger.debug("ResourceMonitor config load notice: %s", exc)
+        return {}
 
     async def observe(self) -> Dict[str, Any]:
         """
@@ -91,19 +107,8 @@ class ResourceMonitor(BaseSupervisor):
             )
 
         elif utilization >= self.throttle_threshold:
-            # High utilization warning: throttle active extraction workflows
-            for wf in gmaps_candidates:
-                wf_id = wf if isinstance(wf, str) else wf.get("id")
-                return AgentDecision(
-                    action="signal_workflow",
-                    workflow_id=wf_id,
-                    signal_name="throttle",
-                    payload={"reason": f"DB pool high utilization: {utilization * 100:.1f}%"},
-                    rationale=f"Throttled {wf_id} — DB pool at {utilization * 100:.1f}% capacity",
-                    confidence=0.90,
-                    requires_human_approval=False,
-                )
-
+            # High utilization warning: Agent2GeospatialWorkflow has no throttle signal handler,
+            # so emit an actionable alert instead of sending an unhandled signal.
             return AgentDecision(
                 action="alert",
                 payload={"utilization": utilization, "metrics": metrics},

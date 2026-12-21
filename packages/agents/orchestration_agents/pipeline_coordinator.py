@@ -35,7 +35,7 @@ class PipelineCoordinatorAgent(BaseAgent):
         completed_federal = await list_completed_workflows("FederalIngestionWorkflow", limit=20)
         completed_gmaps = await list_completed_workflows("GMapsExtractionWorkflow", limit=20)
         active_enrichment = await list_active_workflows("LeadEnrichmentWorkflow")
-        active_master = await list_active_workflows("MasterOrchestrationWorkflow")
+        active_master = await list_active_workflows("MasterOrchestrator")
 
         return {
             "completed_federal_ids": [wf["id"] for wf in completed_federal],

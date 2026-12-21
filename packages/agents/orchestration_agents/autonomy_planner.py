@@ -242,7 +242,7 @@ def load_planner_config() -> Dict[str, Any]:
 
 
 def dry_run_default() -> bool:
-    return os.getenv("PLANNER_DRY_RUN", "false").strip().lower() in ("1", "true", "yes")
+    return os.getenv("PLANNER_DRY_RUN", "true").strip().lower() in ("1", "true", "yes")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -532,9 +532,15 @@ class AutonomyPlannerAgent(BaseAgent):
         try:
             running = await self._running_fetcher()
         except Exception as exc:
-            logger.warning("Could not list running workflows: %s", exc)
-            running = []
+            logger.warning("Could not list running workflows (failing closed): %s", exc)
             signals["running_workflows_unknown"] = True
+            return {
+                "status": "DEFERRED",
+                "reason": f"Temporal visibility unavailable ({type(exc).__name__}); skipped scheduling to preserve concurrency caps.",
+                "dry_run": dry,
+                "executed": [],
+                "rejected": [],
+            }
 
         mode, provider, model, note = "fallback", None, None, None
         plan: Plan

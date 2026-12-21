@@ -34,7 +34,7 @@ class QualityMonitor(BaseSupervisor):
         if config is None:
             config = self._load_config()
         super().__init__(name="quality-monitor", config=config)
-        self.auto_threshold = int(self.config.get("dlq_auto_threshold", 100))
+        self.auto_threshold = int(self.config.get("dlq_auto_replay_threshold", self.config.get("dlq_auto_threshold", 100)))
         self.alert_threshold = int(self.config.get("dlq_alert_threshold", 1000))
 
     @staticmethod
@@ -78,7 +78,7 @@ class QualityMonitor(BaseSupervisor):
             return AgentDecision(
                 action="start_workflow",
                 workflow_type="DLQReplayWorkflow",
-                workflow_task_queue=config_manager.QUEUE_SEARCH,
+                workflow_task_queue=config_manager.QUEUE_GOVERNANCE,
                 payload={"batch_size": pending, "limit": pending, "dry_run": False},
                 rationale=f"Auto-replaying {pending} DLQ records (below threshold {self.auto_threshold})",
                 confidence=0.95,

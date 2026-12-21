@@ -25,11 +25,20 @@ async def get_dlq_stats() -> Dict[str, Any]:
         if conn:
             try:
                 stats = get_dead_letter_stats(conn)
+                by_src = stats.get("by_source")
+                if isinstance(by_src, list):
+                    by_src = {
+                        item.get("source", "unknown"): int(item.get("pending", 0))
+                        for item in by_src
+                        if isinstance(item, dict)
+                    }
+                elif by_src is None:
+                    by_src = stats.get("pending_by_source", {})
                 return {
-                    "dlq_pending": stats.get("total_pending", 0),
+                    "dlq_pending": stats.get("pending", stats.get("total_pending", 0)),
                     "oldest_age_hours": stats.get("oldest_record_age_hours", 0.0),
-                    "by_source": stats.get("pending_by_source", {}),
-                    "total_replayed": stats.get("total_replayed", 0),
+                    "by_source": by_src,
+                    "total_replayed": stats.get("resolved", stats.get("total_replayed", 0)),
                 }
             finally:
                 release_connection(conn)

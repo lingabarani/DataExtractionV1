@@ -83,7 +83,7 @@ async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = 
     """
     activity.logger.info("Resolving DLQ record: id=%s status=%s", record_id, status)
 
-    from dead_letter_queue import discard_dead_letter  # type: ignore
+    from dead_letter_queue import discard_dead_letter, resolve_dead_letter  # type: ignore
     from db_connector import get_connection, release_connection  # type: ignore
 
     updated = False
@@ -93,9 +93,10 @@ async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = 
         if conn:
             try:
                 rec_int_id = int(record_id)
-                updated = discard_dead_letter(conn, rec_int_id, reason=notes or f"Marked {status}")
-                if updated:
-                    conn.commit()
+                if str(status).strip().upper() == "RESOLVED":
+                    updated = resolve_dead_letter(conn, rec_int_id, notes=notes or "Resolved via replay")
+                else:
+                    updated = discard_dead_letter(conn, rec_int_id, reason=notes or f"Marked {status}")
             except (ValueError, TypeError):
                 updated = False
     except Exception as e:
@@ -953,7 +954,11 @@ async def evaluate_working_governance_activity(config: Any = None, *args) -> dic
                 for r in rows:
                     org_dict = dict(zip(col_names, r))
                     org_id = org_dict["org_id"]
-                    eval_res = trust_engine.evaluate_organization(org_dict)
+                    eval_res = trust_engine.evaluate_organization(
+                        org_dict,
+                        min_quality_override=min_quality,
+                        min_trust_override=min_trust,
+                    )
 
                     q_score = eval_res["data_quality_score"]
                     t_score = eval_res["trust_score"]

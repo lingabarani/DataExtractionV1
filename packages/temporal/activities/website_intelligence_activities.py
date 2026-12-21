@@ -232,13 +232,28 @@ async def run_website_verification_activity(
 
         t0 = time.time()
         try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(raw_url, headers={"User-Agent": "Mozilla/5.0 (compatible; DataExtractionBot/2.0)"})
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+                cur_url = raw_url
+                resp = None
+                for _hop in range(4):
+                    hop_safe, hop_reason = is_safe_url(cur_url, check_dns=True)
+                    if not hop_safe:
+                        raise httpx.RequestError(f"SSRF blocked redirect target: {hop_reason}")
+                    resp = await client.get(cur_url, headers={"User-Agent": "Mozilla/5.0 (compatible; DataExtractionBot/2.0)"})
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("location")
+                        if not loc:
+                            break
+                        redirects.append({"url": str(resp.url), "status": resp.status_code})
+                        from urllib.parse import urljoin
+                        cur_url = urljoin(str(resp.url), loc)
+                        continue
+                    break
+                if resp is None:
+                    raise httpx.RequestError("No HTTP response received")
                 resp_time_ms = int((time.time() - t0) * 1000)
                 http_status = resp.status_code
                 final_url = str(resp.url)
-                for h in resp.history:
-                    redirects.append({"url": str(h.url), "status": h.status_code})
                 is_reachable = (http_status < 400)
                 has_ssl = final_url.startswith("https://")
         except Exception as http_exc:
@@ -308,6 +323,10 @@ async def run_website_verification_activity(
             logger.error("Failed saving website verifications: %s", exc)
         finally:
             release_connection(conn)
+            conn = None
+
+    if conn is not None:
+        release_connection(conn)
 
     logger.info("Verified %d reachable websites out of %d candidates", len(verified_candidates), len(candidates))
     return verified_candidates

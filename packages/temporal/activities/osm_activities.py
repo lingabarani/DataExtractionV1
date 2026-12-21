@@ -314,10 +314,10 @@ async def run_osm_state_extraction_activity(
                         conn=conn,
                         source_name="OPENSTREETMAP",
                         records=company_records,
-                        region_code=f"{country_code}-{st_code}",
+                        run_id=f"{country_code}-{st_code}",
                     )
                 except Exception as kg_err:
-                    act_logger.debug("OSM KG batch observation notice: %s", kg_err)
+                    act_logger.warning("OSM KG batch observation failed for %s-%s: %s", country_code, st_code, kg_err)
             conn.commit()
             with persist_lock:
                 streamed_extracted += len(chunk_pois)

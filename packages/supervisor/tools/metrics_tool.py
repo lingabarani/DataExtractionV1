@@ -55,8 +55,9 @@ async def get_current_metrics(metric_names: List[str]) -> Dict[str, Any]:
 
         elif name == "dlq_pending":
             try:
-                from packages.infrastructure.dead_letter_queue import dead_letter_queue
-                results[name] = dead_letter_queue.get_pending_count()
+                from packages.supervisor.tools.db_tool import get_dlq_stats
+                stats = await get_dlq_stats()
+                results[name] = int(stats.get("dlq_pending", 0))
             except Exception:
                 results[name] = 0
 

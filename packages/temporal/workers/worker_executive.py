@@ -23,6 +23,10 @@ for p in [str(REPO_ROOT), str(REPO_ROOT / "packages"), str(REPO_ROOT / "packages
 from packages.temporal.client import get_temporal_client
 from packages.temporal.config import QUEUE_EXECUTIVE, WORKER_MAX_ACTIVITIES
 from packages.temporal.activities.pipeline_activities import (
+    normalize_batch_activity,
+    deduplicate_batch_activity,
+    validate_tax_ids_activity,
+    validate_geo_activity,
     validate_contacts_activity,
     build_leads_activity,
 )
@@ -78,11 +82,18 @@ async def run_worker():
         max_concurrent_activities=MAX_ACTIVITIES,
     )
 
+    pipeline_activities = [
+        normalize_batch_activity,
+        deduplicate_batch_activity,
+        validate_tax_ids_activity,
+        validate_geo_activity,
+        *activities,
+    ]
     pipeline_worker = Worker(
         client,
         task_queue="data-pipeline",
         workflows=workflows,
-        activities=activities,
+        activities=pipeline_activities,
         max_concurrent_activities=MAX_ACTIVITIES,
     )
 

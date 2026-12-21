@@ -1,7 +1,7 @@
 """
 DataExtraction — Temporal Workflows Package
 ===========================================
-Exports all 6 Enterprise Agent Child Workflows and Master Orchestrator Saga.
+Exports all 8 Enterprise Agent Child Workflows, operational workflows, and MasterOrchestrator.
 """
 
 try:
@@ -24,6 +24,12 @@ try:
         EmailEnrichmentWorkflow,
         Agent7EmailEnrichmentWorkflow,
     )
+    from packages.temporal.workflows.w8_website_intelligence_workflow import Agent8WebsiteIntelligenceWorkflow
+    from packages.temporal.workflows.autonomy_planner_workflow import AutonomyPlannerWorkflow
+    from packages.temporal.workflows.discovery_workflow import DiscoverySearchWorkflow
+    from packages.temporal.workflows.promotion_gate_workflow import PromotionGateWorkflow
+    from packages.temporal.workflows.revalidation_sweep_workflow import RevalidationSweepWorkflow
+    from packages.temporal.workflows.w2_place_deep_workflow import PlaceDeepExtractionWorkflow
     from packages.temporal.workflows.dlq_replay_workflow import DLQReplayWorkflow
 except ImportError:
     class _MockWF: pass
@@ -43,6 +49,12 @@ except ImportError:
     LeadEnrichmentWorkflow = _MockWF  # type: ignore
     EmailEnrichmentWorkflow = _MockWF  # type: ignore
     Agent7EmailEnrichmentWorkflow = _MockWF  # type: ignore
+    Agent8WebsiteIntelligenceWorkflow = _MockWF  # type: ignore
+    AutonomyPlannerWorkflow = _MockWF  # type: ignore
+    DiscoverySearchWorkflow = _MockWF  # type: ignore
+    PromotionGateWorkflow = _MockWF  # type: ignore
+    RevalidationSweepWorkflow = _MockWF  # type: ignore
+    PlaceDeepExtractionWorkflow = _MockWF  # type: ignore
     DLQReplayWorkflow = _MockWF  # type: ignore
 
 __all__ = [
@@ -55,7 +67,13 @@ __all__ = [
     "Agent5GovernanceWorkflow",
     "Agent6SearchSyncWorkflow",
     "Agent7EmailEnrichmentWorkflow",
+    "Agent8WebsiteIntelligenceWorkflow",
     "EmailEnrichmentWorkflow",
+    "AutonomyPlannerWorkflow",
+    "DiscoverySearchWorkflow",
+    "PromotionGateWorkflow",
+    "RevalidationSweepWorkflow",
+    "PlaceDeepExtractionWorkflow",
     "FederalIngestionWorkflow",
     "OpenDataIngestionWorkflow",
     "GMapsExtractionWorkflow",

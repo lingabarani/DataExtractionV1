@@ -1,7 +1,7 @@
 """
 DataExtraction — Temporal Workers Package
 =========================================
-Exports dedicated workers for all 6 enterprise agents and pipeline services.
+Exports dedicated workers for all 8 enterprise agents and pipeline services.
 """
 
 from packages.temporal.workers.worker_registry import run_worker as run_registry_worker
@@ -11,6 +11,7 @@ from packages.temporal.workers.worker_executive import run_worker as run_executi
 from packages.temporal.workers.worker_governance import run_worker as run_governance_worker
 from packages.temporal.workers.worker_search import run_worker as run_search_worker
 from packages.temporal.workers.worker_email_enrichment import run_worker as run_email_enrichment_worker
+from packages.temporal.workers.worker_website_intelligence import run_worker as run_website_intelligence_worker
 
 __all__ = [
     "run_registry_worker",
@@ -20,4 +21,5 @@ __all__ = [
     "run_governance_worker",
     "run_search_worker",
     "run_email_enrichment_worker",
+    "run_website_intelligence_worker",
 ]

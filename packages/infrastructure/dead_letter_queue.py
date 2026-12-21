@@ -433,6 +433,36 @@ def replay_dead_letter(
         cur.close()
 
 
+def resolve_dead_letter(conn, dlq_id: int, notes: str = "Resolved via replay") -> bool:
+    """Marks a DLQ record as RESOLVED."""
+    if not conn:
+        return False
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            UPDATE staging_dataextraction.dead_letter_queue
+            SET status = 'RESOLVED',
+                resolved_at = NOW(),
+                last_retried_at = NOW(),
+                error_reason = CASE
+                    WHEN %s <> '' THEN COALESCE(error_reason, '') || ' | RESOLVED: ' || %s
+                    ELSE error_reason
+                END
+            WHERE id = %s
+        """, (str(notes)[:200], str(notes)[:200], dlq_id))
+        conn.commit()
+        return cur.rowcount > 0
+    except Exception as e:
+        logger.error("Error resolving DLQ record %d: %s", dlq_id, e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+    finally:
+        cur.close()
+
+
 def discard_dead_letter(conn, dlq_id: int, reason: str = "Manually discarded") -> bool:
     """Marks a DLQ record as DISCARDED."""
     if not conn:
