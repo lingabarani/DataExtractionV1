@@ -23,8 +23,9 @@ data:
     server_idle_timeout = 60
     server_lifetime = 3600
     server_reset_query = DISCARD ALL
+  # Mount userlist.txt from a Kubernetes Secret (not this ConfigMap) before deploying.
   userlist.txt: |
-    "postgres" "SCRAM-SHA-256$4096:5a9c8b7e...==$..."
+    # Populate via Secret mount in production; never commit password hashes.
 ---
 apiVersion: apps/v1
 kind: Deployment

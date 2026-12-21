@@ -170,7 +170,7 @@ services:
   # GPU is optional — set OLLAMA_ENABLED=false to skip LLM features entirely.
   ollama:
     image: ollama/ollama:latest
-    container_name: dex-ollama
+    container_name: dex-ollama-gpu
     restart: unless-stopped
     volumes:
       - ollama_data:/root/.ollama
@@ -230,6 +230,7 @@ services:
     depends_on:
       ollama-cpu:
         condition: service_healthy
+        required: false
     entrypoint: >
       /bin/sh -c "
       echo 'Checking Ollama model availability...';

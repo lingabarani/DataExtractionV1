@@ -25,7 +25,7 @@ spec:
           image: ghcr.io/oneextraction/api:latest
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 3001
+            - containerPort: 8000
               name: http
           envFrom:
             - configMapRef:
@@ -55,16 +55,16 @@ spec:
               memory: "2Gi"
           livenessProbe:
             httpGet:
-              path: /api/health
-              port: 3001
+              path: /healthz
+              port: 8000
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /api/health
-              port: 3001
+              path: /readyz
+              port: 8000
             initialDelaySeconds: 10
             periodSeconds: 5
             timeoutSeconds: 2
@@ -80,8 +80,8 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - port: 3001
-      targetPort: 3001
+    - port: 8000
+      targetPort: 8000
       name: http
   selector:
     app: oneextraction-api

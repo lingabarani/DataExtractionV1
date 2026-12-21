@@ -28,16 +28,9 @@ spec:
               service:
                 name: oneextraction-api-service
                 port:
-                  number: 3001
-          # Prometheus metrics (internal monitoring)
-          - path: /metrics
-            pathType: Exact
-            backend:
-              service:
-                name: oneextraction-api-service
-                port:
-                  number: 3001
+                  number: 8000
           # Frontend Web Dashboard (default)
+          # Note: /metrics is intentionally excluded from public ingress; scrape internally via Service.
           - path: /
             pathType: Prefix
             backend:

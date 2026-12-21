@@ -33,12 +33,9 @@ param (
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Definition
 
-# Resolve Python from virtual environment if present
-$VenvPython = "D:\Data Scraping Project POC\OneExtraction\.venv\Scripts\python.exe"
+# Resolve Python from workspace virtual environment if present
 if (Test-Path (Join-Path $Root ".venv\Scripts\python.exe")) {
     $Python = Join-Path $Root ".venv\Scripts\python.exe"
-} elseif (Test-Path $VenvPython) {
-    $Python = $VenvPython
 } else {
     $Python = "python"
 }
@@ -49,22 +46,32 @@ $env:PYTHONPATH = "$GmapsSrc;$Root"
 
 switch ($Command) {
     "test" {
-        Write-Host "==> [1/5] Running Phase 1-6 backend tests (122 tests)..." -ForegroundColor Cyan
+        $failedSuites = @()
+        Write-Host "==> [1/5] Running backend unit tests..." -ForegroundColor Cyan
         & $Python -m unittest discover -s "tests/unit/backend" -p "test_phase*.py"
+        if ($LASTEXITCODE -ne 0) { $failedSuites += "backend" }
 
-        Write-Host "`n==> [2/5] Running Google Maps scraper tests (168 tests)..." -ForegroundColor Cyan
+        Write-Host "`n==> [2/5] Running Google Maps scraper tests..." -ForegroundColor Cyan
         & $Python -m pytest tests/unit/gmaps -q
+        if ($LASTEXITCODE -ne 0) { $failedSuites += "gmaps" }
 
-        Write-Host "`n==> [3/5] Running OpenMap engine tests (31 tests)..." -ForegroundColor Cyan
+        Write-Host "`n==> [3/5] Running OpenMap engine tests..." -ForegroundColor Cyan
         & $Python -m unittest discover -s "tests/unit/osm" -p "test_*.py"
+        if ($LASTEXITCODE -ne 0) { $failedSuites += "osm" }
 
-        Write-Host "`n==> [4/5] Running Autonomous Agent tests (12 tests)..." -ForegroundColor Cyan
+        Write-Host "`n==> [4/5] Running Autonomous Agent tests..." -ForegroundColor Cyan
         & $Python -m unittest tests/integration/test_agent_behaviors.py
+        if ($LASTEXITCODE -ne 0) { $failedSuites += "agents" }
 
-        Write-Host "`n==> [5/5] Running End-to-End Pipeline & Saga tests (16 tests)..." -ForegroundColor Cyan
+        Write-Host "`n==> [5/5] Running End-to-End Pipeline & Saga tests..." -ForegroundColor Cyan
         & $Python -m pytest tests/e2e -q
+        if ($LASTEXITCODE -ne 0) { $failedSuites += "e2e" }
 
-        Write-Host "`n==> ALL DATAEXTRACTION TEST SUITES PASSED GREEN (349/349 - 100%)!" -ForegroundColor Green
+        if ($failedSuites.Count -gt 0) {
+            Write-Host "`n==> TEST SUITES FAILED: $($failedSuites -join ', ')" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "`n==> ALL SELECTED DATAEXTRACTION TEST SUITES PASSED." -ForegroundColor Green
     }
 
     "test:backend" {
@@ -124,7 +131,7 @@ switch ($Command) {
     }
 
     "up" {
-        Write-Host "==> Starting production multi-container stack (Nginx + Web + API + Temporal + PostGIS)..." -ForegroundColor Cyan
+        Write-Host "==> Starting multi-container stack (PostGIS + PgBouncer + Redis + MinIO + OpenSearch + Temporal + API + 8 Workers + Portals)..." -ForegroundColor Cyan
         docker compose -f (Join-Path $Root "infra\docker-compose.yml") up -d
         docker compose -f (Join-Path $Root "infra\docker-compose.yml") ps
     }
@@ -182,6 +189,16 @@ switch ($Command) {
     "worker:search" {
         Write-Host "==> Launching Worker 6: Persistence, CDC & Search Synchronization (Agent 6)..." -ForegroundColor Cyan
         & $Python (Join-Path $Root "packages\temporal\workers\worker_search.py")
+    }
+
+    "worker:email-enrichment" {
+        Write-Host "==> Launching Worker 7: Email Enrichment & Verification (Agent 7)..." -ForegroundColor Cyan
+        & $Python (Join-Path $Root "packages\temporal\workers\worker_email_enrichment.py")
+    }
+
+    "worker:website-intelligence" {
+        Write-Host "==> Launching Worker 8: Website Intelligence & Enrichment (Agent 8)..." -ForegroundColor Cyan
+        & $Python (Join-Path $Root "packages\temporal\workers\worker_website_intelligence.py")
     }
 
     "db:migrate" {

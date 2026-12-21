@@ -13,7 +13,7 @@ metadata:
   namespace: oneextraction
 data:
   APP_ENV: "production"
-  PORT: "3001"
+  PORT: "8000"
   DB_POOL_MIN_CONN: "4"
   DB_POOL_MAX_CONN: "25"
   CORS_ALLOWED_ORIGINS: "https://app.oneextraction.io,https://oneextraction.io"

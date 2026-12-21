@@ -119,10 +119,11 @@ function Assert-DotEnv {
 # -- Validate PostgreSQL -------------------------------------------------------
 function Assert-Postgres {
     param([string]$py)
-    Write-Host "  [1/5] Checking PostgreSQL Database on localhost:5432..." -ForegroundColor Yellow
-    $dbUp = Test-TcpPort -HostName "127.0.0.1" -Port 5432 -TimeoutMs 1000
+    $pgPort = if ($env:POSTGRES_PORT) { [int]$env:POSTGRES_PORT } else { 5432 }
+    Write-Host "  [1/5] Checking PostgreSQL Database on localhost:$pgPort..." -ForegroundColor Yellow
+    $dbUp = Test-TcpPort -HostName "127.0.0.1" -Port $pgPort -TimeoutMs 1000
     if (-not $dbUp) {
-        Write-Host "        -> WARNING: PostgreSQL port 5432 is not reachable." -ForegroundColor Red
+        Write-Host "        -> WARNING: PostgreSQL port $pgPort is not reachable." -ForegroundColor Red
         Write-Host "           Please ensure PostgreSQL service is running." -ForegroundColor Yellow
         return $false
     }
@@ -379,8 +380,10 @@ Write-Host "  * Worker Fleet: 8 Autonomous Agents Polling Dedicated Task Queues"
 Write-Host ""
 
 $adminEmail = if ($env:API_ADMIN_EMAIL) { $env:API_ADMIN_EMAIL } else { "admin@dataextraction.io" }
-Write-Host "  Login Email   : $adminEmail" -ForegroundColor Gray
-Write-Host "  Password      : (configured via API_ADMIN_PASSWORD in .env)" -ForegroundColor Gray
+Write-Host "  Customer Portal : http://localhost:3000" -ForegroundColor Gray
+Write-Host "  Admin Portal    : http://localhost:3001" -ForegroundColor Gray
+Write-Host "  Login Email     : $adminEmail" -ForegroundColor Gray
+Write-Host "  Password        : (configured via API_ADMIN_PASSWORD in .env)" -ForegroundColor Gray
 Write-Host ""
 Write-Host "  Press Ctrl+C at any time to stop all services." -ForegroundColor DarkGray
 Write-Host ""

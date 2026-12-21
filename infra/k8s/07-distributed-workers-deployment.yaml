@@ -394,3 +394,58 @@ spec:
           type: Utilization
           averageUtilization: 70
 
+---
+# ── Worker 8: Website Intelligence & Enrichment Fleet ─────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-website-intelligence
+  namespace: oneextraction
+  labels:
+    app: worker-website-intelligence
+    tier: orchestration-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker-website-intelligence
+  template:
+    metadata:
+      labels:
+        app: worker-website-intelligence
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/oneextraction/worker:latest
+          command: ["python", "-m", "packages.temporal.workers.worker_website_intelligence"]
+          envFrom:
+            - configMapRef:
+                name: oneextraction-config
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: worker-website-intelligence-hpa
+  namespace: oneextraction
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker-website-intelligence
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
