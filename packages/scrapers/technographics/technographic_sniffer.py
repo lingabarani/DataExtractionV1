@@ -199,9 +199,15 @@ class TechnographicSniffer:
         url = f"https://{domain}"
         timeout = aiohttp.ClientTimeout(total=self.timeout)
 
+        from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+        safe, reason = is_safe_url(url, check_dns=True)
+        if not safe:
+            logger.warning("Technographic HTTP probe blocked unsafe URL %s: %s", url, reason)
+            return {"technologies": technologies, "records": {"status": "blocked_ssrf", "reason": reason}}
+
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url, headers=headers, ssl=False, allow_redirects=True) as resp:
+                async with session.get(url, headers=headers, allow_redirects=False) as resp:
                     status_code = resp.status
                     headers_dict = dict(resp.headers)
                     headers_text = " ".join([f"{k}:{v}" for k, v in resp.headers.items()]).lower()

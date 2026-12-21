@@ -19,6 +19,18 @@ AUDITED_PREFIXES = (
 )
 
 
+_SENSITIVE_QUERY_KEYS = frozenset({
+    "token", "access_token", "api_key", "apikey", "secret", "password", "authorization",
+})
+
+
+def _sanitize_query_params(params: dict) -> dict:
+    return {
+        k: ("[REDACTED]" if str(k).strip().lower() in _SENSITIVE_QUERY_KEYS else v)
+        for k, v in params.items()
+    }
+
+
 class AuditTrailMiddleware(BaseHTTPMiddleware):
     """Logs data access operations to the immutable compliance ledger."""
 
@@ -87,7 +99,7 @@ class AuditTrailMiddleware(BaseHTTPMiddleware):
                 ip_address=ip,
                 user_agent=user_agent,
                 status_code=response.status_code,
-                metadata={"method": request.method, "query_params": dict(request.query_params), "auth_state": auth_state},
+                metadata={"method": request.method, "query_params": _sanitize_query_params(dict(request.query_params)), "auth_state": auth_state},
             )
         except Exception as exc:
             logger.debug("Failed to record audit trail in middleware: %s", exc)

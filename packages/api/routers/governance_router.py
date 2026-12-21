@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from packages.api.dependencies import get_current_user, UserPrincipal
+from packages.api.dependencies import get_current_user, require_admin, UserPrincipal
 from packages.infrastructure.db_connector import get_connection, _release_connection
 from packages.infrastructure.structured_logger import get_structured_logger
 from packages.temporal.activities.storage_activities import (
@@ -148,7 +148,7 @@ def get_governance_stats(
 @router.post("/promotion/trigger")
 async def trigger_promotion_gate(
     body: PromotionTriggerRequest,
-    current_user: UserPrincipal = Depends(get_current_user),
+    current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """
     Executes an atomic single-transaction promotion gate cycle:
@@ -182,7 +182,7 @@ async def trigger_promotion_gate(
 @router.post("/revalidation/sweep")
 async def trigger_revalidation_sweep(
     body: RevalidationSweepRequest,
-    current_user: UserPrincipal = Depends(get_current_user),
+    current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """
     Executes the autonomous freshness decay and SLA revalidation sweep:

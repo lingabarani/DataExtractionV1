@@ -58,6 +58,14 @@ def inspect_ssl_certificate(domain: str, port: int = 443, timeout: float = 2.0) 
     if not clean_host:
         return {"valid": False, "expires_in_days": 0, "error": "Invalid domain"}
 
+    try:
+        from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+        safe, reason = is_safe_url(f"https://{clean_host}:{port}", check_dns=True)
+        if not safe:
+            return {"valid": False, "expires_in_days": 0, "error": f"Blocked unsafe host: {reason}"}
+    except ImportError:
+        pass
+
     ctx = ssl.create_default_context()
     try:
         with socket.create_connection((clean_host, port), timeout=timeout) as sock:

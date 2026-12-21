@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
-from packages.api.dependencies import UserPrincipal, get_current_user
+from packages.api.dependencies import UserPrincipal, get_current_user, require_admin
 from packages.chatbot.core.orchestrator import ChatbotOrchestrator
 from packages.chatbot.models import (
     ChatMessageRequest,
@@ -185,6 +185,9 @@ def cancel_execution(
     user: UserPrincipal = Depends(get_current_user),
 ):
     """Cancels active Live Discovery or query execution for the session."""
+    sess = _chat_repo.get_session(session_id, user_id=None if user.is_admin else user.id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found")
     _orchestrator.cancel_session(session_id)
     return {"status": "cancelled", "session_id": session_id}
 
@@ -198,7 +201,7 @@ def list_review_queue(
     company_id: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Lists staged discovery items awaiting human verification or audit history."""
     return _review_repo.list_review_items(
@@ -212,7 +215,7 @@ def list_review_queue(
 
 @router.get("/reviews/stats")
 def get_review_queue_stats(
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Returns summary counts of pending, approved, and rejected reviews."""
     return _review_repo.get_review_stats()
@@ -222,7 +225,7 @@ def get_review_queue_stats(
 def execute_review_action(
     item_id: str,
     body: ReviewActionRequest,
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Applies human review decision (approve or reject) to a staged discovery item."""
     item = _review_repo.get_review_item(item_id)

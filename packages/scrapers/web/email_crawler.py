@@ -127,6 +127,11 @@ class AsyncTokenBucketLimiter:
                 await asyncio.sleep(needed)
 
 
+from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+
+_MAX_SAFE_REDIRECTS = 3
+
+
 class AsyncEmailWebCrawler:
     """
     High-throughput async website crawler for email discovery and tech profiling.
@@ -174,7 +179,7 @@ class AsyncEmailWebCrawler:
                 limits=limits,
                 timeout=timeout,
                 headers={"User-Agent": self.user_agent},
-                follow_redirects=True,
+                follow_redirects=False,
             )
         if self._semaphore is None:
             self._semaphore = asyncio.Semaphore(self.max_concurrent)
@@ -218,6 +223,22 @@ class AsyncEmailWebCrawler:
                 return cms
         return None
 
+    async def _safe_get(self, client: httpx.AsyncClient, url: str) -> httpx.Response:
+        current = url
+        for _ in range(_MAX_SAFE_REDIRECTS + 1):
+            safe, reason = is_safe_url(current, check_dns=True)
+            if not safe:
+                raise httpx.RequestError(f"Blocked unsafe URL: {reason}")
+            resp = await client.get(current)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                loc = resp.headers.get("location")
+                if not loc:
+                    return resp
+                current = urljoin(str(resp.url), loc)
+                continue
+            return resp
+        raise httpx.TooManyRedirects("Exceeded safe redirect limit")
+
     async def _crawl_contact_pages(
         self,
         client: httpx.AsyncClient,
@@ -233,7 +254,7 @@ class AsyncEmailWebCrawler:
                 await self._rate_limiter.acquire()
                 await self._apply_domain_politeness(domain)
 
-                resp = await client.get(target_url)
+                resp = await self._safe_get(client, target_url)
                 if resp.status_code == 200:
                     html_text = resp.text[:self.max_body_size]
                     extracted = extract_all_emails_from_html(html_text)
@@ -290,8 +311,8 @@ class AsyncEmailWebCrawler:
                 await self._apply_domain_politeness(domain)
 
                 try:
-                    # Attempt HTTPS first with verification
-                    resp = await client.get(url)
+                    # Attempt HTTPS first with verification and SSRF redirect checks
+                    resp = await self._safe_get(client, url)
                     duration_ms = int((time.monotonic() - start_time) * 1000)
                     result["site_speed_ms"] = duration_ms
                     result["http_status_code"] = resp.status_code
@@ -324,7 +345,7 @@ class AsyncEmailWebCrawler:
                     # SSL Certificate failure -> Retry over HTTP
                     result["ssl_valid"] = False
                     http_url = url.replace("https://", "http://")
-                    http_resp = await client.get(http_url)
+                    http_resp = await self._safe_get(client, http_url)
                     duration_ms = int((time.monotonic() - start_time) * 1000)
                     result["site_speed_ms"] = duration_ms
                     result["http_status_code"] = http_resp.status_code

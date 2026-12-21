@@ -289,9 +289,9 @@ class ConfigManager:
         raw = str(self.get("AUTH_REQUIRED", "true")).strip().lower()
         required = raw not in ("false", "0", "no", "off")
 
-        if current_env in ("production", "prod") and not required:
+        if current_env in ("production", "prod", "staging") and not required:
             raise ConfigurationError(
-                "FATAL: AUTH_REQUIRED=false is forbidden in production environment!"
+                f"FATAL: AUTH_REQUIRED=false is forbidden in {current_env} environment!"
             )
 
         return required
@@ -306,7 +306,7 @@ class ConfigManager:
             "email": str(self.get("API_ADMIN_EMAIL", "admin@dataextraction.io")).strip(),
             "name": str(self.get("API_ADMIN_NAME", "Admin")).strip(),
             "workspace_id": str(self.get("WORKSPACE_ID", "ws-001")).strip(),
-            "is_admin": str(self.get("AUTH_LOCAL_OPERATOR_ADMIN", "true")).strip().lower()
+            "is_admin": str(self.get("AUTH_LOCAL_OPERATOR_ADMIN", "false")).strip().lower()
             in ("true", "1", "yes"),
         }
 
@@ -391,10 +391,14 @@ class ConfigManager:
                 endpoint_url = None
 
         bucket_name = self.get("LAKEHOUSE_BUCKET_NAME", "dataextraction-lakehouse").strip()
-        access_key = self.get("LAKEHOUSE_ACCESS_KEY", "minioadmin").strip()
-        secret_key = self.get("LAKEHOUSE_SECRET_KEY", "miniopassword").strip()
+        access_key = self.get("LAKEHOUSE_ACCESS_KEY", "").strip()
+        secret_key = self.get("LAKEHOUSE_SECRET_KEY", "").strip()
+        if self.is_production and (not access_key or not secret_key):
+            raise ConfigurationError(
+                "FATAL: LAKEHOUSE_ACCESS_KEY and LAKEHOUSE_SECRET_KEY must be set in production!"
+            )
         region_name = self.get("LAKEHOUSE_REGION", "us-east-1").strip()
-        use_ssl = str(self.get("LAKEHOUSE_USE_SSL", "false")).lower() in ("true", "1", "yes")
+        use_ssl = str(self.get("LAKEHOUSE_USE_SSL", "true" if self.is_production else "false")).lower() in ("true", "1", "yes")
 
         return {
             "endpoint_url": endpoint_url,
@@ -413,10 +417,14 @@ class ConfigManager:
         """
         host = self.get("OPENSEARCH_HOST", "127.0.0.1").strip()
         port = int(self.get("OPENSEARCH_PORT", "9200"))
-        user = self.get("OPENSEARCH_USER", "admin").strip()
-        password = self.get("OPENSEARCH_PASSWORD", "admin").strip()
-        use_ssl = str(self.get("OPENSEARCH_USE_SSL", "false")).lower() in ("true", "1", "yes")
-        verify_certs = str(self.get("OPENSEARCH_VERIFY_CERTS", "false")).lower() in ("true", "1", "yes")
+        user = self.get("OPENSEARCH_USER", "").strip()
+        password = self.get("OPENSEARCH_PASSWORD", "").strip()
+        use_ssl = str(self.get("OPENSEARCH_USE_SSL", "true" if self.is_production else "false")).lower() in ("true", "1", "yes")
+        verify_certs = str(self.get("OPENSEARCH_VERIFY_CERTS", "true")).lower() in ("true", "1", "yes")
+        if self.is_production and (not user or not password):
+            raise ConfigurationError(
+                "FATAL: OPENSEARCH_USER and OPENSEARCH_PASSWORD must be set in production!"
+            )
         index_companies = self.get("OPENSEARCH_INDEX_COMPANIES", "kg_companies_v1").strip()
         index_people = self.get("OPENSEARCH_INDEX_PEOPLE", "kg_people_v1").strip()
         batch_size = int(self.get("OPENSEARCH_BULK_BATCH_SIZE", "1000"))

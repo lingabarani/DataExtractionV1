@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from packages.api.dependencies import UserPrincipal, get_current_user
+from packages.api.dependencies import UserPrincipal, get_current_user, require_admin
 from packages.domain.groq_search_interpreter import groq_search_interpreter, ParsedSearchPlan
 from packages.domain.onereach_delivery_service import onereach_delivery_service
 from packages.infrastructure.db_connector import get_connection, release_connection
@@ -1651,7 +1651,7 @@ def search_people(
 @router.post("/prospecting/push-onereach")
 def push_to_onereach(
     req: PushOneReachRequest,
-    current_user: UserPrincipal = Depends(get_current_user),
+    current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """
     Dispatches selected golden records to OneReach webhook with HMAC-SHA256 signature,

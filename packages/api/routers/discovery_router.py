@@ -113,6 +113,8 @@ async def init_search(req: DiscoverySearchRequest,
 async def stream_search(search_id: str, current_user: UserPrincipal = Depends(get_current_user)) -> StreamingResponse:
     search_id = _valid_uuid(search_id)
     session = _active_searches.get(search_id)
+    if session and session.get("user") and session["user"] != current_user.email and not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
 
     if session is None or session["status"] in ("completed", "error"):
         stored = (session or {}).get("answer") or await asyncio.to_thread(get_search_run, search_id)
@@ -156,6 +158,8 @@ async def stream_search(search_id: str, current_user: UserPrincipal = Depends(ge
 async def get_search_result(search_id: str, current_user: UserPrincipal = Depends(get_current_user)) -> Dict[str, Any]:
     search_id = _valid_uuid(search_id)
     session = _active_searches.get(search_id)
+    if session and session.get("user") and session["user"] != current_user.email and not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
     if session and session.get("answer"):
         return {"search_id": search_id, "status": "completed", "query": session["query"], "answer": session["answer"]}
 

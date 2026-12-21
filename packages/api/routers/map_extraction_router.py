@@ -1,5 +1,5 @@
 """
-OneExtraction — Map Extraction Engine API Router.
+DataExtraction — Map Extraction Engine API Router.
 Provides RESTful management, real-time telemetry, asynchronous job execution,
 and database deduplication ingestion for the OpenStreetMap Overpass extraction engine.
 
@@ -35,9 +35,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 try:
-    from packages.api.routers.deps import UserPrincipal, get_optional_user
+    from packages.api.dependencies import UserPrincipal, require_admin
 except ImportError:
-    from api.deps import UserPrincipal, get_optional_user
+    from api.deps import UserPrincipal, get_current_user as require_admin  # type: ignore
+from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
 try:
     from packages.scrapers.open_map.config import OverpassConfig, default_config
     from packages.scrapers.open_map.circuit_breaker import EndpointCircuitBreaker
@@ -149,8 +150,26 @@ class ReconcileRequest(BaseModel):
 
 # ── Configuration Endpoints ───────────────────────────────────────────────────
 
+def _ensure_contained_path(base_dir: Path, candidate: Path) -> Path:
+    resolved_base = base_dir.resolve()
+    resolved_candidate = candidate.resolve()
+    if not resolved_candidate.is_relative_to(resolved_base):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid path: must stay within the managed export directory.",
+        )
+    return resolved_candidate
+
+
+_SUBPROCESS_ENV_KEYS = (
+    "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
+    "PYTHONPATH", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+    "POSTGRES_USER", "POSTGRES_PASSWORD", "DATABASE_URL", "LOG_LEVEL",
+)
+
+
 @router.get("/config")
-def get_config(user: Optional[UserPrincipal] = Depends(get_optional_user)):
+def get_config(user: UserPrincipal = Depends(require_admin)):
     """Returns the current runtime configuration for Overpass Open Map Extraction."""
     return {
         "primary_endpoint": default_config.primary_endpoint,
@@ -175,12 +194,16 @@ def get_config(user: Optional[UserPrincipal] = Depends(get_optional_user)):
 @router.put("/config")
 def update_config(
     payload: ConfigUpdateRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     updated_fields = {}
     dump_fn = getattr(payload, "model_dump", None) or getattr(payload, "dict")
     for key, val in dump_fn(exclude_unset=True).items():
         if val is not None and hasattr(default_config, key):
+            if key in ("primary_endpoint", "custom_endpoint"):
+                safe, reason = is_safe_url(str(val), check_dns=True)
+                if not safe:
+                    raise HTTPException(status_code=400, detail=f"Rejected {key}: {reason}")
             setattr(default_config, key, val)
             updated_fields[key] = val
 
@@ -203,7 +226,7 @@ def update_config(
 # ── Mirror Health & Probing Endpoints ─────────────────────────────────────────
 
 @router.get("/mirrors")
-def get_mirrors_status(user: Optional[UserPrincipal] = Depends(get_optional_user)):
+def get_mirrors_status(user: UserPrincipal = Depends(require_admin)):
     """Returns real-time health, failure counters, and cooldown metrics for all Overpass mirrors."""
     now = time.time()
     mirror_list = []
@@ -238,17 +261,25 @@ def get_mirrors_status(user: Optional[UserPrincipal] = Depends(get_optional_user
 @router.post("/mirrors/test")
 def test_mirrors(
     payload: MirrorTestRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """
     Actively probes specified mirror or all pool mirrors with a lightweight Overpass query.
     Updates circuit breaker state accordingly.
     """
+    if payload.url:
+        safe, reason = is_safe_url(payload.url, check_dns=True)
+        if not safe:
+            raise HTTPException(status_code=400, detail=f"Rejected mirror URL: {reason}")
     targets = [payload.url] if payload.url else list(_circuit_breaker.endpoints)
     results = []
     test_query = "[out:json][timeout:5]; node(1); out count;"
 
     for target_url in targets:
+        safe, reason = is_safe_url(target_url, check_dns=True)
+        if not safe:
+            results.append({"url": target_url, "status_code": None, "latency_ms": 0.0, "is_healthy": False, "error": f"Blocked unsafe URL: {reason}"})
+            continue
         t0 = time.time()
         try:
             resp = requests.post(
@@ -256,6 +287,7 @@ def test_mirrors(
                 data={"data": test_query},
                 headers={"User-Agent": default_config.user_agent},
                 timeout=(3, payload.timeout_sec or 5),
+                allow_redirects=False,
             )
             elapsed_ms = round((time.time() - t0) * 1000, 1)
 
@@ -305,7 +337,7 @@ def test_mirrors(
 # ── Metadata Endpoints (States & Taxonomy) ────────────────────────────────────
 
 @router.get("/states")
-def get_states(user: Optional[UserPrincipal] = Depends(get_optional_user)):
+def get_states(user: UserPrincipal = Depends(require_admin)):
     """Returns the 50 US states, geographical bounding boxes, estimated chunk counts, and completion status."""
     workspace = _ENGINE_DIR if _ENGINE_DIR.exists() else _BASE
     chk_mgr = EnterpriseCheckpointManager(str(workspace))
@@ -343,7 +375,7 @@ def get_states(user: Optional[UserPrincipal] = Depends(get_optional_user)):
 
 
 @router.get("/fields")
-def get_fields(user: Optional[UserPrincipal] = Depends(get_optional_user)):
+def get_fields(user: UserPrincipal = Depends(require_admin)):
     """Returns the 13 POI business category fields with category groups and query templates."""
     return {
         "total_fields": len(FIELDS_TAXONOMY),
@@ -354,7 +386,7 @@ def get_fields(user: Optional[UserPrincipal] = Depends(get_optional_user)):
 # ── Status & Progress Telemetry ───────────────────────────────────────────────
 
 @router.get("/status")
-def get_extraction_status(user: Optional[UserPrincipal] = Depends(get_optional_user)):
+def get_extraction_status(user: UserPrincipal = Depends(require_admin)):
     """Returns detailed extraction progress across all states, chunks, and taxonomy fields."""
     workspace = _ENGINE_DIR if _ENGINE_DIR.exists() else _BASE
     chk_mgr = EnterpriseCheckpointManager(str(workspace))
@@ -427,12 +459,14 @@ def _run_extraction_subprocess(
 
     try:
         with open(log_file, "w", encoding="utf-8") as lf:
+            minimal_env = {k: os.environ[k] for k in _SUBPROCESS_ENV_KEYS if k in os.environ}
+            minimal_env.update({"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(_ENGINE_DIR if _ENGINE_DIR.exists() else _BASE),
                 stdout=lf,
                 stderr=subprocess.STDOUT,
-                env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"},
+                env=minimal_env,
             )
 
         with _lock:
@@ -461,7 +495,7 @@ def _run_extraction_subprocess(
 @router.post("/start")
 def start_extraction(
     payload: StartExtractionRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """
     Asynchronously starts the Open Map extraction process for requested states and taxonomy fields.
@@ -519,7 +553,7 @@ def start_extraction(
 @router.post("/stop")
 def stop_extraction(
     payload: StopExtractionRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """Gracefully terminates a running extraction subprocess."""
     with _lock:
@@ -566,17 +600,20 @@ def stop_extraction(
 @router.post("/ingest")
 def ingest_extracted_data(
     payload: IngestRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """
-    Ingests exported OSM data into OneExtraction canonical companies/leads tables.
+    Ingests exported OSM data into DataExtraction canonical companies/leads tables.
     Runs normalization, quality scoring, domain extraction, and deduplication.
     """
     connector = OpenMapConnector()
 
     try:
         if payload.file_path:
-            records = connector.load_exported_file(payload.file_path)
+            workspace = _ENGINE_DIR if _ENGINE_DIR.exists() else _BASE
+            export_root = workspace / "data" / "export"
+            safe_path = _ensure_contained_path(export_root, Path(payload.file_path))
+            records = connector.load_exported_file(str(safe_path))
         elif payload.state and payload.field:
             records = connector.load_state_field_export(payload.state, payload.field)
         else:
@@ -604,6 +641,8 @@ def ingest_extracted_data(
             "stats": stats,
         }
 
+    except HTTPException:
+        raise
     except FileNotFoundError as fnf:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(fnf))
     except Exception as exc:
@@ -621,20 +660,22 @@ def export_state_field_data(
     state: str,
     field: str,
     format: str = Query("json", pattern="^(json|csv)$"),
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """Streams exported JSON or CSV dataset for a given state and taxonomy field."""
     state_slug = slugify(state)
-    field_clean = field.strip().lower()
+    field_clean = slugify(field.strip().lower())
+    if not state_slug or not field_clean:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid state or field identifier.")
 
     workspace = _ENGINE_DIR if _ENGINE_DIR.exists() else _BASE
     export_dir = workspace / "data" / "export" / state_slug
-    target_file = export_dir / f"{field_clean}.{format}"
+    target_file = _ensure_contained_path(export_dir, export_dir / f"{field_clean}.{format}")
 
     if not target_file.exists():
         # Check alternative format
         alt_fmt = "csv" if format == "json" else "json"
-        alt_file = export_dir / f"{field_clean}.{alt_fmt}"
+        alt_file = _ensure_contained_path(export_dir, export_dir / f"{field_clean}.{alt_fmt}")
         if not alt_file.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -656,7 +697,7 @@ def export_state_field_data(
 @router.post("/reconcile")
 def reconcile_checkpoints(
     payload: ReconcileRequest,
-    user: Optional[UserPrincipal] = Depends(get_optional_user)
+    user: UserPrincipal = Depends(require_admin)
 ):
     """
     Reconciles SQLite checkpoint records against actual export files on disk.

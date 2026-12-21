@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from packages.api.dependencies import UserPrincipal, get_current_user
+from packages.api.dependencies import UserPrincipal, get_current_user, require_admin
 from packages.infrastructure.db_connector import get_connection, release_connection
 from packages.infrastructure.dead_letter_queue import (
     get_dead_letter_records,
@@ -88,7 +88,7 @@ def list_records(
 def replay_record(
     record_id: int,
     body: ReplayRequest = ReplayRequest(),
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Replays a specific dead-letter record through the ingestion pipeline."""
     conn = get_connection()
@@ -116,7 +116,7 @@ def replay_record(
 def discard_record(
     record_id: int,
     reason: str = Query("Manually discarded by admin"),
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Discards a dead-letter record."""
     conn = get_connection()
@@ -130,7 +130,7 @@ def discard_record(
 
 
 @router.post("/drain-fallback")
-def drain_fallback(user: UserPrincipal = Depends(get_current_user)):
+def drain_fallback(user: UserPrincipal = Depends(require_admin)):
     """
     Drains locally buffered dead-letter records from disk fallback log
     into the primary PostgreSQL dead_letter_queue table after database recovery.

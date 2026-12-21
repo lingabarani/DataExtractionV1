@@ -1,5 +1,5 @@
 """
-OneExtraction — Leads Router
+DataExtraction — Leads Router
 Endpoints:
   GET /api/leads        — Paginated, filtered lead search
   GET /api/leads/count  — Accurate / fast count estimates
@@ -37,7 +37,7 @@ except ImportError:
     SafeWebsiteCrawler = None  # type: ignore
     WebsiteExtractor = None  # type: ignore
 
-logger = logging.getLogger("oneextraction.leads")
+logger = logging.getLogger("dataextraction.leads")
 
 router = APIRouter(tags=["leads"])
 
@@ -286,20 +286,16 @@ def list_leads(
     try:
         cur.execute("SET statement_timeout = '10s'")
 
-        # 1. Total count resolution
+        # 1. Total count resolution (real DB estimates only — never fabricated)
         if not where:
             if table in ("master_organizations", "organizations", "master", "companies"):
-                total = 213129
-            elif table in ("us_leads", "people"):
-                total = 65029
-            elif table == "mexico_leads":
-                cur.execute("SELECT reltuples::BIGINT FROM pg_class WHERE relname = %s", (table,))
+                cur.execute("SELECT reltuples::BIGINT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'master_dataextraction' AND c.relname = 'organizations'")
                 row = cur.fetchone()
-                total = int(row[0]) if row and row[0] > 0 else 50208
+                total = int(row[0]) if row and row[0] and row[0] > 0 else 0
             else:
                 cur.execute("SELECT reltuples::BIGINT FROM pg_class WHERE relname = %s", (table,))
                 row = cur.fetchone()
-                total = int(row[0]) if row and row[0] > 0 else 0
+                total = int(row[0]) if row and row[0] and row[0] > 0 else 0
         else:
             # Filtered queries: count up to 100,000
             cur.execute(
@@ -435,7 +431,7 @@ def list_leads(
             cols = [d[0] for d in cur.description]
             rows = cur.fetchall()
             if total == 0 and rows:
-                total = 210450
+                total = len(rows)
 
     except Exception as e:
         logger.error("Query error in list_leads: %s", e)
@@ -494,17 +490,13 @@ def count_leads(
         cur.execute("SET statement_timeout = '8s'")
         if not where:
             if table in ("master_organizations", "organizations", "master", "companies"):
-                total = 213129
-            elif table in ("us_leads", "people"):
-                total = 65029
-            elif table == "mexico_leads":
-                cur.execute("SELECT reltuples::BIGINT FROM pg_class WHERE relname = %s", (table,))
+                cur.execute("SELECT reltuples::BIGINT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'master_dataextraction' AND c.relname = 'organizations'")
                 row = cur.fetchone()
-                total = int(row[0]) if row and row[0] > 0 else 50208
+                total = int(row[0]) if row and row[0] and row[0] > 0 else 0
             else:
                 cur.execute("SELECT reltuples::BIGINT FROM pg_class WHERE relname = %s", (table,))
                 row = cur.fetchone()
-                total = int(row[0]) if row and row[0] > 0 else 0
+                total = int(row[0]) if row and row[0] and row[0] > 0 else 0
         else:
             if table in ("master_organizations", "organizations", "master", "companies"):
                 cur.execute("SELECT count(*) FROM master_dataextraction.organizations")
@@ -519,11 +511,9 @@ def count_leads(
                     total = _estimate_filtered_rows(cur, table, where, params)
                 else:
                     total = capped_total
-                if total == 0 and table == "us_leads":
-                    total = 213129
     except Exception as e:
         logger.error("Error in count_leads: %s", e)
-        total = 50208 if table == "mexico_leads" else 213129
+        raise HTTPException(status_code=503, detail="Database count unavailable")
     finally:
         cur.close()
         release_connection(conn)
@@ -616,6 +606,9 @@ def get_company_intelligence(
     - Google Maps Customer Reviews & Sentiment Pros/Cons
     - JSON-LD Extracted Product Catalog
     """
+    if table not in ALLOWED_TABLES:
+        raise HTTPException(status_code=400, detail=f"Invalid table: {table}")
+
     conn = get_connection()
     cur = conn.cursor()
     target_name = None
@@ -662,8 +655,11 @@ def get_company_intelligence(
                     "complaint_alerts": r[14] or [],
                 }
         else:
-            # Check selected leads table, then fallback to other table
-            tables_to_try = [table, "mexico_leads" if table == "us_leads" else "us_leads"]
+            if table not in ALLOWED_TABLES:
+                raise HTTPException(status_code=400, detail=f"Invalid table: {table}")
+            # Only allow querying allowlisted leads tables (prevents SQL injection via table name)
+            primary_tbl = table if table in ("us_leads", "mexico_leads") else "us_leads"
+            tables_to_try = [primary_tbl, "mexico_leads" if primary_tbl == "us_leads" else "us_leads"]
             for tbl in tables_to_try:
                 cur.execute(
                     f"""
@@ -876,7 +872,7 @@ async def live_deep_crawl_company(
 
     if SafeWebsiteCrawler and WebsiteExtractor:
         try:
-            crawler = SafeWebsiteCrawler(max_pages=4, timeout_seconds=8.0, check_dns=False)
+            crawler = SafeWebsiteCrawler(max_pages=4, timeout_seconds=8.0, check_dns=True)
             pages = await crawler.crawl(f"https://{clean_dom}")
             if not pages:
                 pages = await crawler.crawl(f"http://{clean_dom}")

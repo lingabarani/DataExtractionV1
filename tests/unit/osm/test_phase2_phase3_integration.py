@@ -228,10 +228,16 @@ class TestPhase3FastAPIEndpoints(unittest.TestCase):
     """Verifies all Phase 3 FastAPI endpoints in map_extraction_router."""
 
     def setUp(self):
+        from packages.api.dependencies import UserPrincipal, require_admin
+        app.dependency_overrides[require_admin] = lambda: UserPrincipal(
+            id="admin-test", email="admin@dataextraction.io", name="Admin", workspace_id="ws-001", is_admin=True
+        )
         self.client = TestClient(app)
         self.temp_dir = tempfile.mkdtemp(prefix="osm_test_api_")
 
     def tearDown(self):
+        from packages.api.dependencies import require_admin
+        app.dependency_overrides.pop(require_admin, None)
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_get_config(self):
@@ -277,8 +283,9 @@ class TestPhase3FastAPIEndpoints(unittest.TestCase):
         self.assertIn("is_healthy", first)
         self.assertIn("consecutive_failures", first)
 
+    @patch("packages.api.routers.map_extraction_router.is_safe_url", return_value=(True, ""))
     @patch("requests.post")
-    def test_post_mirrors_test(self, mock_post):
+    def test_post_mirrors_test(self, mock_post, _mock_safe):
         """POST /api/map-extraction/mirrors/test actively probes mirrors."""
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -353,20 +360,29 @@ class TestPhase3FastAPIEndpoints(unittest.TestCase):
         self.assertIn(stop_data["status"], ("stopped", "idle"))
 
     def test_ingest_endpoint_dry_run(self):
-        """POST /api/map-extraction/ingest validates dry run ingestion via API."""
-        # Create a temp export file to test
+        """POST /api/map-extraction/ingest rejects paths outside managed export dir and validates dry run."""
+        # Path outside export dir must be rejected
         temp_export = os.path.join(self.temp_dir, "export.json")
         with open(temp_export, "w", encoding="utf-8") as f:
             json.dump([
                 {"osm_id": 501, "name": "Dental Care Associates", "phone": "205-555-3333", "addr:state": "AL"}
             ], f)
 
-        ingest_payload = {
-            "file_path": temp_export,
-            "dry_run": True
-        }
-        resp = self.client.post("/api/map-extraction/ingest", json=ingest_payload)
-        self.assertEqual(resp.status_code, 200)
+        resp_blocked = self.client.post("/api/map-extraction/ingest", json={"file_path": temp_export, "dry_run": True})
+        self.assertEqual(resp_blocked.status_code, 400)
+
+        from packages.api.routers import map_extraction_router as mer
+        export_root = (mer._ENGINE_DIR if mer._ENGINE_DIR.exists() else mer._BASE) / "data" / "export" / "_test_tmp"
+        export_root.mkdir(parents=True, exist_ok=True)
+        contained_export = export_root / "export.json"
+        try:
+            contained_export.write_text(json.dumps([
+                {"osm_id": 501, "name": "Dental Care Associates", "phone": "205-555-3333", "addr:state": "AL"}
+            ]), encoding="utf-8")
+            resp = self.client.post("/api/map-extraction/ingest", json={"file_path": str(contained_export), "dry_run": True})
+            self.assertEqual(resp.status_code, 200)
+        finally:
+            shutil.rmtree(export_root, ignore_errors=True)
         data = resp.json()
         self.assertEqual(data["status"], "completed")
         self.assertTrue(data["stats"]["dry_run"])

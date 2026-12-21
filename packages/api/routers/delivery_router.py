@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, s
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from packages.api.dependencies import get_current_user, UserPrincipal
+from packages.api.dependencies import get_current_user, require_admin, UserPrincipal
 from packages.domain.onereach_delivery_service import (
     compute_hmac_signature,
     verify_hmac_signature,
@@ -30,16 +30,17 @@ from packages.domain.onereach_delivery_service import (
 from packages.infrastructure.config_manager import config_manager
 from packages.infrastructure.db_connector import get_connection, _release_connection
 from packages.infrastructure.structured_logger import get_structured_logger
+from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
 
 logger = get_structured_logger("api.delivery")
 
 router = APIRouter(prefix="/api/delivery", tags=["Delivery & OneReach"])
 
-# In-memory delivery state & configuration
+# In-memory delivery state & configuration (no hardcoded secret defaults)
 _DELIVERY_CONFIG: Dict[str, Any] = {
     "webhook_url": config_manager.get("ONEREACH_WEBHOOK_URL", "https://api.onereach.ai/v1/leads/ingest"),
-    "secret_token": config_manager.get("ONEREACH_WEBHOOK_SECRET", "onereach-prod-secret-token"),
-    "enabled": config_manager.get("ONEREACH_DELIVERY_ENABLED", "true").lower() == "true",
+    "secret_token": config_manager.get("ONEREACH_WEBHOOK_SECRET", ""),
+    "enabled": config_manager.get("ONEREACH_DELIVERY_ENABLED", "false").lower() == "true",
     "batch_size": int(config_manager.get("ONEREACH_DELIVERY_BATCH_SIZE", 500)),
     "timeout_seconds": float(config_manager.get("ONEREACH_DELIVERY_TIMEOUT", 10.0)),
 }
@@ -88,7 +89,13 @@ async def verify_onereach_webhook(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing X-OneReach-Signature header in request",
         )
-    is_valid = verify_hmac_signature(body_bytes, _DELIVERY_CONFIG["secret_token"], sig)
+    secret = _DELIVERY_CONFIG.get("secret_token") or ""
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook signing secret is not configured",
+        )
+    is_valid = verify_hmac_signature(body_bytes, secret, sig)
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -103,20 +110,26 @@ async def verify_onereach_webhook(
 
 
 @router.get("/config")
-def get_delivery_config(current_user: UserPrincipal = Depends(get_current_user)) -> Dict[str, Any]:
+def get_delivery_config(current_user: UserPrincipal = Depends(require_admin)) -> Dict[str, Any]:
     """Returns the current OneReach webhook delivery configuration."""
     safe_cfg = dict(_DELIVERY_CONFIG)
-    if safe_cfg.get("secret_token"):
-        safe_cfg["secret_token"] = safe_cfg["secret_token"][:4] + "****"
+    safe_cfg["secret_token_configured"] = bool(safe_cfg.get("secret_token"))
+    safe_cfg["secret_token"] = "****" if safe_cfg.get("secret_token") else ""
     return safe_cfg
 
 
 @router.post("/config")
 def update_delivery_config(
     body: WebhookConfigRequest,
-    current_user: UserPrincipal = Depends(get_current_user),
+    current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Updates the OneReach webhook destination URL and signature credentials."""
+    safe, reason = is_safe_url(body.webhook_url, check_dns=True)
+    if not safe:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Rejected webhook_url: {reason}",
+        )
     _DELIVERY_CONFIG["webhook_url"] = body.webhook_url
     if body.secret_token:
         _DELIVERY_CONFIG["secret_token"] = body.secret_token
@@ -141,7 +154,7 @@ def get_delivery_status(current_user: UserPrincipal = Depends(get_current_user))
 @router.post("/onereach/dispatch")
 def dispatch_golden_records(
     body: DispatchRequest,
-    current_user: UserPrincipal = Depends(get_current_user),
+    current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """
     Dispatches verified golden company & executive records to the OneReach ingestion API.

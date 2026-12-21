@@ -56,7 +56,7 @@ class OneReachDeliveryService:
         )
         self.secret_token = self.config.get(
             "secret_token",
-            config_manager.get("ONEREACH_WEBHOOK_SECRET", "onereach-prod-secret-token"),
+            config_manager.get("ONEREACH_WEBHOOK_SECRET", ""),
         )
         self.timeout = float(self.config.get("timeout", config_manager.get("ONEREACH_DELIVERY_TIMEOUT", 10.0)))
         self.max_retries = int(self.config.get("max_retries", 3))
@@ -132,6 +132,13 @@ class OneReachDeliveryService:
         """
         target_url = webhook_url or self.webhook_url
         secret = secret_token or self.secret_token
+        if not dry_run:
+            if not secret:
+                raise ValueError("ONEREACH_WEBHOOK_SECRET must be configured before live dispatch")
+            from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+            safe, reason = is_safe_url(target_url, check_dns=True)
+            if not safe:
+                raise ValueError(f"Unsafe webhook target URL rejected: {reason}")
         delivery_id = payload_data.get("delivery_id") or str(uuid.uuid4())
         payload_data["delivery_id"] = delivery_id
 
@@ -186,6 +193,7 @@ class OneReachDeliveryService:
                     data=payload_bytes,
                     headers=headers,
                     timeout=self.timeout,
+                    allow_redirects=False,
                 )
                 last_resp = resp
                 if resp.status_code in (200, 201, 202, 204):

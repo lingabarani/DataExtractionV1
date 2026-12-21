@@ -14,9 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 try:
-    from packages.api.dependencies import UserPrincipal, get_current_user
+    from packages.api.dependencies import UserPrincipal, get_current_user, require_admin
 except ImportError:
     from packages.api.routers.deps import UserPrincipal, get_current_user  # type: ignore
+    require_admin = get_current_user  # type: ignore
 
 try:
     from packages.infrastructure.db_connector import get_connection, release_connection
@@ -283,7 +284,7 @@ def _delete_dups_chunked(conn, table: str, check: str, batch_size: int = 1000) -
 @router.post("/duplicates/clean")
 def clean_duplicates(
     body: CleanRequest,
-    user: UserPrincipal = Depends(get_current_user),
+    user: UserPrincipal = Depends(require_admin),
 ):
     """Safely cleans duplicate records for a specific check and dataset."""
     if body.table not in ALLOWED_TABLES:
@@ -302,7 +303,7 @@ def clean_duplicates(
 # ── POST /api/duplicates/clean-all ────────────────────────────────────────────
 
 @router.post("/duplicates/clean-all")
-def clean_all_duplicates(user: UserPrincipal = Depends(get_current_user)):
+def clean_all_duplicates(user: UserPrincipal = Depends(require_admin)):
     """Runs a multi-tier deduplication cleanup across all supported tables."""
     conn = get_connection()
     total = 0

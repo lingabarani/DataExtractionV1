@@ -132,8 +132,10 @@ class OpenSearchCDCSyncClient:
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or config_manager.get_opensearch_config()
         self.base_url = self.config.get("base_url", "http://127.0.0.1:9200")
-        self.auth = (self.config.get("user", "admin"), self.config.get("password", "admin"))
-        self.verify = self.config.get("verify_certs", False)
+        user = self.config.get("user") or ""
+        password = self.config.get("password") or ""
+        self.auth = (user, password) if (user or password) else None
+        self.verify = self.config.get("verify_certs", True)
         self.timeout = self.config.get("timeout", 30)
         self._session: Optional[requests.Session] = None  # created on first use
 

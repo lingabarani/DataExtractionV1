@@ -13,8 +13,11 @@ Limits:
 """
 
 import logging
+import threading
 import time
+import uuid
 from typing import Optional
+from urllib.parse import urlparse
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -24,6 +27,8 @@ logger = logging.getLogger("dataextraction.ratelimit")
 
 # Paths that bypass rate limiting entirely
 EXEMPT_PATHS = frozenset({
+    "/health/live",
+    "/health/ready",
     "/healthz",
     "/readyz",
     "/health",
@@ -59,7 +64,9 @@ class _RedisRateLimiter:
             decode_responses=True,
         )
         self._client = _redis.Redis(connection_pool=self._pool)
-        logger.info("Redis rate limiter initialised: %s", redis_url)
+        parsed = urlparse(redis_url)
+        safe_target = f"{parsed.scheme}://{parsed.hostname or 'unknown'}:{parsed.port or ''}"
+        logger.info("Redis rate limiter initialised: %s", safe_target)
 
     def check(self, key: str, limit: int) -> tuple[bool, int]:
         """
@@ -72,7 +79,8 @@ class _RedisRateLimiter:
 
             pipe = self._client.pipeline()
             pipe.zremrangebyscore(key, "-inf", cutoff)         # remove old entries
-            pipe.zadd(key, {str(now): now})                    # add this request
+            member = f"{now}:{uuid.uuid4().hex[:8]}"
+            pipe.zadd(key, {member: now})                      # add this request uniquely
             pipe.zcard(key)                                     # count window
             pipe.expire(key, WINDOW_SECONDS + 5)               # TTL cleanup
             results = pipe.execute()
@@ -95,6 +103,7 @@ class _LocalRateLimiter:
         from collections import defaultdict
         self._windows: dict = defaultdict(list)
         self._last_cleanup = 0.0
+        self._lock = threading.Lock()
 
     def _cleanup(self, now: float) -> None:
         if now - self._last_cleanup < 30.0:
@@ -106,14 +115,15 @@ class _LocalRateLimiter:
             del self._windows[k]
 
     def check(self, key: str, limit: int) -> tuple[bool, int]:
-        now = time.time()
-        self._cleanup(now)
-        cutoff = now - WINDOW_SECONDS
-        window = self._windows[key] = [t for t in self._windows[key] if t > cutoff]
-        if len(window) >= limit:
-            return False, len(window)
-        window.append(now)
-        return True, len(window)
+        with self._lock:
+            now = time.time()
+            self._cleanup(now)
+            cutoff = now - WINDOW_SECONDS
+            window = self._windows[key] = [t for t in self._windows[key] if t > cutoff]
+            if len(window) >= limit:
+                return False, len(window)
+            window.append(now)
+            return True, len(window)
 
 
     def check_rate_limit(self, client_ip: str, path: str) -> tuple[bool, int, int]:
@@ -150,12 +160,15 @@ def _build_limiter():
 
 
 _limiter: Optional[object] = None
+_limiter_lock = threading.Lock()
 
 
 def _get_limiter():
     global _limiter
     if _limiter is None:
-        _limiter = _build_limiter()
+        with _limiter_lock:
+            if _limiter is None:
+                _limiter = _build_limiter()
     return _limiter
 
 

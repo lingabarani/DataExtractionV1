@@ -14,11 +14,14 @@ from typing import Any
 
 # Patterns of well-known credential formats.
 _PATTERNS = [
-    re.compile(r"gsk_[A-Za-z0-9]{20,}"),                 # Groq
-    re.compile(r"AKIA[0-9A-Z]{16}"),                     # AWS access key id
-    re.compile(r"ASIA[0-9A-Z]{16}"),                     # AWS temporary access key id
-    re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),               # OpenAI-style
-    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{20,}"),  # bearer tokens
+    re.compile(r"gsk_[A-Za-z0-9]{20,}"),                                  # Groq
+    re.compile(r"AKIA[0-9A-Z]{16}"),                                      # AWS access key id
+    re.compile(r"ASIA[0-9A-Z]{16}"),                                      # AWS temporary access key id
+    re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),                                # OpenAI-style
+    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{20,}"),                   # bearer tokens
+    re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),  # bare JWTs
+    re.compile(r"(?i)([?&](?:token|api_key|apikey|access_token|secret|password)=)[^&\s'\"]+"),  # query secrets
+    re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://[^:/\s@]*:)([^@\s]+)(@)"),   # URL-embedded passwords (incl. redis://:pass@)
 ]
 
 REDACTED = "[REDACTED]"
@@ -40,7 +43,9 @@ def redact_text(text: str) -> str:
         return text
     out = text
     for pat in _PATTERNS:
-        if pat.groups:
+        if pat.groups == 3:
+            out = pat.sub(lambda m: m.group(1) + REDACTED + m.group(3), out)
+        elif pat.groups == 1:
             out = pat.sub(lambda m: m.group(1) + REDACTED, out)
         else:
             out = pat.sub(REDACTED, out)

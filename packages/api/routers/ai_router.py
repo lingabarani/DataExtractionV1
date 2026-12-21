@@ -1,5 +1,5 @@
 """
-OneExtraction — Enterprise AI & Settings Router
+DataExtraction — Enterprise AI & Settings Router
 ================================================
 Production-grade semantic search and settings administration.
 Integrates Ollama LLaMA 3.1:8B structured JSON query parsing with
@@ -28,10 +28,11 @@ from pydantic import BaseModel, Field
 
 # Flexible dependency imports for backwards and package compatibility
 try:
-    from packages.api.dependencies import UserPrincipal, get_current_user
+    from packages.api.dependencies import UserPrincipal, get_current_user, require_admin
 except ImportError:
     try:
         from api.deps import UserPrincipal, get_current_user
+        require_admin = get_current_user  # type: ignore
     except ImportError:
         from packages.api.routers.deps import UserPrincipal, get_current_user
 
@@ -413,7 +414,7 @@ def _mask_secret(val: Optional[str]) -> Optional[str]:
 
 
 @router.get("/settings/api-keys")
-def list_api_keys(user: UserPrincipal = Depends(get_current_user)):
+def list_api_keys(user: UserPrincipal = Depends(require_admin)):
     """Returns integration key status with properly masked secrets."""
     sources = [
         {"id": "1", "name": "Census Bureau", "env": "CENSUS_DATA_API_KEY"},
@@ -440,18 +441,19 @@ def list_api_keys(user: UserPrincipal = Depends(get_current_user)):
 
 
 @router.post("/settings/api-keys")
-def create_api_key(body: dict, user: UserPrincipal = Depends(get_current_user)):
-    return {
-        "id": f"key-{os.urandom(4).hex()}",
-        "name": body.get("name", "Custom Integration"),
-        "key": "••••••••••••" + os.urandom(2).hex(),
-        "status": "active",
-    }
+def create_api_key(body: dict, user: UserPrincipal = Depends(require_admin)):
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Use /api/v1/secrets/keys for encrypted API key management.",
+    )
 
 
 @router.delete("/settings/api-keys/{key_id}")
-def delete_api_key(key_id: str, user: UserPrincipal = Depends(get_current_user)):
-    return {"status": "deleted", "id": key_id}
+def delete_api_key(key_id: str, user: UserPrincipal = Depends(require_admin)):
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Use /api/v1/secrets/keys/{key_id} for encrypted API key management.",
+    )
 
 
 # In-memory integration state store with defaults
@@ -480,7 +482,7 @@ class IntegrationSaveRequest(BaseModel):
 
 
 @router.get("/settings/integrations")
-def list_integrations(user: UserPrincipal = Depends(get_current_user)):
+def list_integrations(user: UserPrincipal = Depends(require_admin)):
     """Returns active third-party and AI integrations with safe masked credentials."""
     sanitized = []
     for item in _INTEGRATIONS_STORE:
@@ -496,11 +498,22 @@ def list_integrations(user: UserPrincipal = Depends(get_current_user)):
 
 
 @router.post("/settings/integrations")
-def save_integration(body: IntegrationSaveRequest, user: UserPrincipal = Depends(get_current_user)):
+def save_integration(body: IntegrationSaveRequest, user: UserPrincipal = Depends(require_admin)):
     """
     Saves or updates integration configurations (including Ollama / OpenAI-compatible endpoint).
-    Dynamically applies baseURL and model changes to the active ollama_client.
+    Dynamically applies validated baseURL and model changes to the active ollama_client.
     """
+    from urllib.parse import urlparse
+
+    if body.type in ("openai", "ollama") and body.config.get("baseURL"):
+        raw_url = str(body.config["baseURL"]).strip()
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid baseURL: must be http(s) URL without embedded credentials.",
+            )
+
     target = None
     for item in _INTEGRATIONS_STORE:
         if item.get("type") == body.type:
@@ -527,7 +540,12 @@ def save_integration(body: IntegrationSaveRequest, user: UserPrincipal = Depends
         if "model" in body.config and body.config["model"]:
             ollama_client.model = str(body.config["model"])
 
-    return {"status": "saved", "integration": target}
+    sanitized = dict(target)
+    sanitized_cfg = dict(sanitized.get("config", {}))
+    if "apiKey" in sanitized_cfg:
+        sanitized_cfg["apiKey"] = _mask_secret(sanitized_cfg["apiKey"]) or ""
+    sanitized["config"] = sanitized_cfg
+    return {"status": "saved", "integration": sanitized}
 
 
 # ── Analytics Endpoint ────────────────────────────────────────────────────────
