@@ -181,27 +181,36 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # ── CORS ──────────────────────────────────────────────────────────────────
+    # ── Rate Limiter & Audit Trail (registered before CORS so CORS wraps 429s) ──
+    app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(AuditTrailMiddleware)
+
+    # ── CORS (outermost of the three so preflight & 429 responses carry headers) ─
+    cors_origins = config_manager.get_cors_origins()
+    allow_creds = "*" not in cors_origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=config_manager.get_cors_origins(),
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=allow_creds,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
-    # ── Rate Limiter & Audit Trail ─────────────────────────────────────────────
-    app.add_middleware(RateLimitMiddleware)
-    app.add_middleware(AuditTrailMiddleware)
-
-    # ── Request timing, logging, and Prometheus metrics ───────────────────────
+    # ── Request timing, security headers, logging, and Prometheus metrics ─────
     @app.middleware("http")
     async def _request_metrics_middleware(request: Request, call_next):
         start = time.monotonic()
+        security_headers = {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+        }
         try:
             response = await call_next(request)
             duration_sec = time.monotonic() - start
             response.headers["X-Process-Time-Ms"] = f"{duration_sec * 1000:.2f}"
+            for hdr, val in security_headers.items():
+                response.headers.setdefault(hdr, val)
             record_request_metrics(request.method, request.url.path, response.status_code, duration_sec)
             return response
         except Exception as exc:
@@ -218,15 +227,17 @@ def create_app() -> FastAPI:
                     exc_info=True,
                 )
             origin = request.headers.get("origin")
-            allowed_origins = set(config_manager.get_cors_origins() or [])
-            headers = {"X-Process-Time-Ms": f"{duration_sec * 1000:.2f}"}
-            if origin and ("*" in allowed_origins or origin in allowed_origins):
+            allowed_origins = set(cors_origins or [])
+            headers = {"X-Process-Time-Ms": f"{duration_sec * 1000:.2f}", **security_headers}
+            if origin and origin in allowed_origins:
                 headers.update({
                     "Access-Control-Allow-Origin": origin,
                     "Access-Control-Allow-Credentials": "true",
                     "Access-Control-Allow-Headers": "*",
                     "Access-Control-Allow-Methods": "*",
                 })
+            elif "*" in allowed_origins:
+                headers["Access-Control-Allow-Origin"] = "*"
             return JSONResponse(
                 status_code=status_code,
                 content={"error": error_title, "detail": "Invalid identifier syntax (expected valid UUID format)" if is_uuid_err else "An unexpected error occurred."},
