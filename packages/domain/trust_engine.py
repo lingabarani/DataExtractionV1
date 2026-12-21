@@ -90,7 +90,13 @@ class TrustAndGovernanceEngine:
         raw_trust = (base_posterior * id_factor) + statutory_bonus
         return round(min(0.9999, max(0.1000, raw_trust)), 4)
 
-    def evaluate_organization(self, org_row: Dict[str, Any]) -> Dict[str, Any]:
+    def evaluate_organization(
+        self,
+        org_row: Dict[str, Any],
+        *,
+        min_quality_override: Optional[int] = None,
+        min_trust_override: Optional[float] = None,
+    ) -> Dict[str, Any]:
         """
         Evaluates a working_organizations record against the Certification Gate.
         Returns:
@@ -130,10 +136,9 @@ class TrustAndGovernanceEngine:
                 enriched_row.setdefault("latitude", first_loc.get("latitude") or first_loc.get("lat"))
                 enriched_row.setdefault("longitude", first_loc.get("longitude") or first_loc.get("lng"))
 
-        # Map email reachability
-        if not enriched_row.get("emails"):
-            if enriched_row.get("email_verification_status") in ("COMPLETED", "VERIFIED") or enriched_row.get("verified_email"):
-                enriched_row["emails"] = [f"info@{enriched_row.get('primary_domain', 'domain.com')}"]
+        # Map email reachability only when an actual email exists (never fabricate info@domain)
+        if not enriched_row.get("emails") and enriched_row.get("verified_email"):
+            enriched_row["emails"] = [enriched_row["verified_email"]]
 
         sources = enriched_row.get("contributing_sources") or ["REGISTRY"]
         if isinstance(sources, str):
@@ -183,8 +188,8 @@ class TrustAndGovernanceEngine:
         is_statutory = any(any(k in s for k in statutory_sources) for s in [str(x).upper() for x in sources])
         has_essential_geo = bool(name and (enriched_row.get("locations") or enriched_row.get("formatted_address") or enriched_row.get("city")))
 
-        min_q = 15 if (is_statutory or has_essential_geo) else 25
-        min_t = 0.6500 if is_statutory else (0.5000 if has_essential_geo else 0.5000)
+        min_q = int(min_quality_override) if min_quality_override is not None else (15 if (is_statutory or has_essential_geo) else 25)
+        min_t = float(min_trust_override) if min_trust_override is not None else (0.6500 if is_statutory else 0.5000)
 
         is_certified = bool(name) and (quality_score >= min_q and trust_score >= min_t and not is_suppressed)
         

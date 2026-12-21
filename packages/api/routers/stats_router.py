@@ -48,20 +48,20 @@ def _get_config_val(key: str, default: Any) -> Any:
     return os.getenv(key, default)
 
 
-# Canonical Master Vault Baseline Configuration
+# Canonical empty stats structure (never returns hardcoded fabricated counts)
 def _get_enterprise_baseline_stats() -> Dict[str, Any]:
     return {
-        "org_total": 213129,
-        "organizations_total": 213129,
-        "persons_total": 115237,
-        "us_total": int(_get_config_val("DEFAULT_US_GOLDEN_COUNT", 65029)),
-        "mx_total": int(_get_config_val("DEFAULT_MX_GOLDEN_COUNT", 50208)),
-        "us_with_phone": int(_get_config_val("DEFAULT_US_PHONE_COUNT", 0)),
-        "us_with_email": int(_get_config_val("DEFAULT_US_EMAIL_COUNT", 0)),
-        "us_verified_email": int(_get_config_val("DEFAULT_US_VERIFIED_EMAIL_COUNT", 0)),
-        "mx_with_phone": int(_get_config_val("DEFAULT_MX_PHONE_COUNT", 0)),
-        "mx_with_email": int(_get_config_val("DEFAULT_MX_EMAIL_COUNT", 0)),
-        "mx_verified_email": int(_get_config_val("DEFAULT_MX_VERIFIED_EMAIL_COUNT", 0)),
+        "org_total": 0,
+        "organizations_total": 0,
+        "persons_total": 0,
+        "us_total": 0,
+        "mx_total": 0,
+        "us_with_phone": 0,
+        "us_with_email": 0,
+        "us_verified_email": 0,
+        "mx_with_phone": 0,
+        "mx_with_email": 0,
+        "mx_verified_email": 0,
         "by_source": [],
         "by_industry": [],
         "by_seniority": [],
@@ -112,13 +112,10 @@ def _query_live_master_stats() -> Optional[Dict[str, Any]]:
                 except Exception:
                     conn.rollback()
 
-            if org_total <= 0:
-                org_total = 213129
-
             baseline["org_total"] = org_total
             baseline["organizations_total"] = org_total
 
-            # 2. Executive Decision-Makers (US Leads: 65,029 Persons)
+            # 2. Executive Decision-Makers (US Leads)
             us_total = 0
             for sql in [
                 "SELECT count(1) FROM public.us_leads",
@@ -133,11 +130,9 @@ def _query_live_master_stats() -> Optional[Dict[str, Any]]:
                 except Exception:
                     conn.rollback()
 
-            if us_total <= 0:
-                us_total = 65029
             baseline["us_total"] = us_total
 
-            # 3. Mexico Leads Count (50,208 Leads)
+            # 3. Mexico Leads Count
             mx_total = 0
             try:
                 cur.execute("SELECT count(1) FROM public.mexico_leads")
@@ -146,8 +141,6 @@ def _query_live_master_stats() -> Optional[Dict[str, Any]]:
                     mx_total = int(row[0])
             except Exception:
                 conn.rollback()
-            if mx_total <= 0:
-                mx_total = 50208
             baseline["mx_total"] = mx_total
             baseline["persons_total"] = us_total + mx_total
 
@@ -215,17 +208,6 @@ def _query_live_master_stats() -> Optional[Dict[str, Any]]:
                 src_rows = cur.fetchall()
                 if src_rows:
                     baseline["by_source"] = [{"source": r[0], "count": int(r[1])} for r in src_rows]
-                else:
-                    baseline["by_source"] = [
-                        {"source": "CMS_NPI", "count": 28400},
-                        {"source": "SEC_EDGAR", "count": 24200},
-                        {"source": "FDIC", "count": 18500},
-                        {"source": "USASPENDING", "count": 15800},
-                        {"source": "PROPUBLICA_990", "count": 12600},
-                        {"source": "SAM_GOV", "count": 9400},
-                        {"source": "OPENSTREETMAP", "count": 11736},
-                        {"source": "GOOGLE_MAPS", "count": 2211},
-                    ]
             except Exception:
                 conn.rollback()
 

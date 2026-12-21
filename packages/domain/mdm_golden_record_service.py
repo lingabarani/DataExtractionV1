@@ -119,21 +119,18 @@ class MDMGoldenRecordService:
                 "statutory_tax_id": company_data.get("ein") or company_data.get("rfc"),
                 "sec_cik": company_data.get("cik"),
                 "primary_industry_naics": company_data.get("industry") or "Commercial Enterprise",
-                "employee_count_min": company_data.get("employee_min") or 10,
-                "employee_count_max": company_data.get("employee_max") or 500,
+                "employee_count_min": company_data.get("employee_min"),
+                "employee_count_max": company_data.get("employee_max"),
                 "annual_revenue_usd": company_data.get("annual_revenue_usd"),
                 "total_funding_usd": company_data.get("total_funding_usd"),
-                "data_quality_score": company_data.get("data_quality_score", 85),
-                "logo_url": f"https://logo.clearbit.com/{domain}",
-                "linkedin_url": f"https://www.linkedin.com/company/{domain.split('.')[0]}",
-                "social_urls": {
-                    "twitter": f"https://twitter.com/{domain.split('.')[0]}",
-                    "linkedin": f"https://www.linkedin.com/company/{domain.split('.')[0]}",
-                },
-                "keywords": [k.strip() for k in (company_data.get("industry") or "B2B,Enterprise").split(",") if k.strip()],
-                "departmental_headcount": {"engineering": 25, "sales": 20, "operations": 15, "finance": 5},
-                "technologies": ["Cloudflare", "Google Workspace", "AWS", "PostgreSQL"],
-                "short_description": f"Leading provider of {company_data.get('industry') or 'enterprise solutions'}.",
+                "data_quality_score": company_data.get("data_quality_score"),
+                "logo_url": company_data.get("logo_url"),
+                "linkedin_url": company_data.get("linkedin_url"),
+                "social_urls": company_data.get("social_urls") or {},
+                "keywords": [k.strip() for k in (company_data.get("industry") or "").split(",") if k.strip()],
+                "departmental_headcount": company_data.get("departmental_headcount") or {},
+                "technologies": company_data.get("technologies") or [],
+                "short_description": company_data.get("short_description"),
             }
 
             # 2. Ingest Organization via Ingestion Bridge
@@ -156,7 +153,7 @@ class MDMGoldenRecordService:
                 dept = cand.get("department") or "EXECUTIVE"
                 first = cand.get("first_name") or full_name.split()[0]
                 last = cand.get("last_name") or (full_name.split()[-1] if len(full_name.split()) > 1 else "")
-                work_email = cand.get("email") or (f"{first.lower()}.{last.lower()}@{domain}" if last and domain else None)
+                work_email = cand.get("email") or None
                 phone = cand.get("phone") or company_data.get("phone")
                 linkedin_url = cand.get("linkedin_url")
 
@@ -174,8 +171,8 @@ class MDMGoldenRecordService:
                     "departments": [dept],
                     "primary_email": work_email,
                     "email": work_email,
-                    "email_status": cand.get("email_status") or "DELIVERABLE",
-                    "email_confidence_score": cand.get("email_confidence_score") or 90,
+                    "email_status": cand.get("email_status") or ("UNVERIFIED" if work_email else "UNKNOWN"),
+                    "email_confidence_score": cand.get("email_confidence_score"),
                     "phone": phone,
                     "direct_phone": phone,
                     "primary_linkedin_url": linkedin_url,

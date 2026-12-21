@@ -56,7 +56,7 @@ class BaseScraper(abc.ABC):
         self.circuit_opened_at = 0.0
 
         self.default_timeout = default_timeout
-        self.contact = user_agent_contact or os.getenv("SCRAPER_USER_AGENT_EMAIL", "compliance@oneextraction.internal")
+        self.contact = user_agent_contact or os.getenv("SCRAPER_USER_AGENT_EMAIL", "compliance@dataextraction.internal")
 
         # Session & metrics
         self.session = requests.Session()
@@ -192,7 +192,9 @@ class BaseScraper(abc.ABC):
                 logger.debug("[%s] Request failed (%s). Retrying in %.2fs...", self.name, exc, backoff)
                 time.sleep(backoff)
 
-        raise RuntimeError(f"[{self.name}] Max retries exceeded fetching {url}")
+        err = RuntimeError(f"[{self.name}] Max retries exceeded fetching {url}")
+        self._record_failure(err)
+        raise err
 
     def get_metrics(self) -> Dict[str, Any]:
         """Returns runtime performance and audit telemetry."""

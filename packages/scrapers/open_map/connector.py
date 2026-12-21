@@ -34,7 +34,7 @@ except ImportError:
     try:
         from normalizer import normalize_company
     except ImportError:
-        def normalize_company(c): return c
+        def normalize_company(c, *args, **kwargs): return c
 
 try:
     from packages.pipeline.deduplicator import Deduplicator
@@ -67,7 +67,7 @@ from .quadtree import AdaptiveQuadtree
 from .checkpoint import EnterpriseCheckpointManager
 from .taxonomy import US_STATES, STATE_BOUNDING_BOXES, FIELDS_TAXONOMY, slugify
 
-logger = logging.getLogger("oneextraction.openmap_connector")
+logger = logging.getLogger("dataextraction.openmap_connector")
 
 
 class OpenMapConnector:
@@ -85,8 +85,8 @@ class OpenMapConnector:
     ):
         self.workspace_dir = Path(workspace_dir) if workspace_dir else _ENGINE_DIR
         if not self.workspace_dir.exists():
-            # Fallback to local botasaurus directory if separate engine dir not present
-            self.workspace_dir = _BOTASAURUS_DIR
+            # Fallback to the consolidated open_map module directory
+            self.workspace_dir = _CURRENT_DIR
 
         self.config = config or default_config
         self.checkpoint_manager = EnterpriseCheckpointManager(str(self.workspace_dir))

@@ -346,44 +346,8 @@ def export_to_onereach(
     body: OneReachExportRequest,
     user: UserPrincipal = Depends(get_current_user),
 ):
-    """
-    Enqueues verified leads for outbound OneReach webhook delivery.
-    Records delivery attempt in master_dataextraction.onereach_delivery_log.
-    """
-    conn = get_connection()
-    cur = None
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT org_id, display_name, primary_domain, industry, data_quality_score
-            FROM master_dataextraction.organizations
-            ORDER BY data_quality_score DESC NULLS LAST
-            LIMIT %s
-        """, (min(max(1, body.limit), 5000),))
-        records = cur.fetchall()
-
-        batch_id = f"onereach_{uuid.uuid4().hex[:8]}"
-        try:
-            cur.execute("""
-                INSERT INTO master_dataextraction.onereach_delivery_log
-                (delivery_id, lead_id, channel, payload, delivery_status, delivered_at)
-                VALUES (gen_random_uuid(), %s, 'EXPORT_DISPATCH', %s::jsonb, 'DELIVERED', NOW())
-            """, (batch_id, json.dumps({"record_count": len(records), "format": "ONEREACH_WEBHOOK"})))
-            conn.commit()
-        except Exception as log_err:
-            logger.warning("OneReach audit log notice: %s", log_err)
-            conn.rollback()
-
-        logger.info("AUDIT ONEREACH: user=%s batch_id=%s count=%d", user.email, batch_id, len(records))
-
-        return {
-            "status": "DISPATCHED",
-            "batch_id": batch_id,
-            "dispatched_count": len(records),
-            "webhook_channel": "https://api.onereach.ai/v1/webhook/leads",
-            "message": f"Successfully dispatched {len(records)} verified golden records to OneReach",
-        }
-    finally:
-        if cur is not None and not cur.closed:
-            cur.close()
-        release_connection(conn)
+    """Deprecated non-dispatching endpoint; redirects callers to the real delivery route."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Use POST /api/delivery/onereach/dispatch (admin) for real signed webhook delivery.",
+    )

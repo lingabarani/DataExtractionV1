@@ -62,12 +62,9 @@ def company_domain(url_or_name: Optional[str]) -> Optional[str]:
 
     cleaned_lower = val.lower()
     if "." in cleaned_lower and " " not in cleaned_lower:
-        return cleaned_lower.lstrip("www.")
+        return cleaned_lower.removeprefix("www.")
 
-    # Slugify name
-    slug = re.sub(r"[^a-z0-9]", "", cleaned_lower)
-    if slug:
-        return f"{slug}.com"
+    # Never fabricate a domain when none is provided
     return None
 
 

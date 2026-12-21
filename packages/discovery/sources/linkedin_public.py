@@ -33,13 +33,14 @@ logger = logging.getLogger("discovery.source.linkedin_public")
 class LinkedInPublicSource(SourceAdapter):
     def __init__(self, name: str = "linkedin_public") -> None:
         super().__init__(name=name, source_type="public_scraper", weight=1.1)
+        self._client = LinkedInHttpClient()
 
     async def _execute_search(
         self,
         intent: SearchIntent,
         budget: Budget,
     ) -> AsyncIterator[SourceResult]:
-        client = LinkedInHttpClient()
+        client = self._client
 
         # Check circuit breaker
         if client.is_breaker_tripped():

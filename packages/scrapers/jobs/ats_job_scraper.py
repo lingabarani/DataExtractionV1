@@ -200,9 +200,10 @@ class ATSJobScraper:
                     job["posted_at"],
                     job["status"],
                 ))
-                inserted_count += 1
-                if job.get("department"):
-                    hiring_depts.add(job["department"])
+                if cur.rowcount and cur.rowcount > 0:
+                    inserted_count += 1
+                    if job.get("department"):
+                        hiring_depts.add(job["department"])
             except Exception as e:
                 logger.error(f"Failed to insert job {job.get('job_title')}: {e}")
 
@@ -223,6 +224,7 @@ class ATSJobScraper:
             WHERE org_id = %s;
         """
         cur.execute(update_org_sql, (total_active, intent_strength, intent_topics, org_id))
+        conn.commit()
         cur.close()
 
         return inserted_count, intent_topics
