@@ -28,7 +28,7 @@ All scrapers operate **unchanged** from their original implementations. Temporal
 │                     DataExtraction Platform                       │
 │                                                                  │
 │  ┌─────────────┐    ┌──────────────────────────────────────────┐│
-│  │  Next.js 15  │    │           Temporal Server                ││
+│  │  Next.js 16  │    │           Temporal Server                ││
 │  │  Dashboard   │    │  ┌────────────┐  ┌────────────────────┐ ││
 │  │             │◄───►│  │  Workflows  │  │    Schedules       │ ││
 │  │  /pipelines │    │  │  federal   │  │  daily/weekly/     │ ││
@@ -150,7 +150,7 @@ Sources, API, test command and architecture: [ARCHITECTURE.md](ARCHITECTURE.md) 
   AWS Secrets Manager and environment variables are also read. Code: packages/infrastructure/key_vault/.
 * **Deep place data**: details, services, address, contacts, people and all reviews for Google Maps places,
   stored in staging_dataextraction.place_*. Start with POST /api/v1/places/extract.
-* **Autonomy planner**: every 15 minutes the planner decides which allowed workflows to start. It ships in dry-run mode.
+* **Autonomy planner**: every 15 minutes the planner decides which allowed workflows to start. It defaults to dry-run mode (`PLANNER_DRY_RUN=true`) when unset.
 * Setup, operations, and runbooks: [DEPLOYMENT.md](DEPLOYMENT.md) and [docs/operations/runbook.md](docs/operations/runbook.md).
 
 ## Task queues
@@ -192,15 +192,15 @@ All workflows support **Signal** (pause/resume/cancel) and **Query** (live statu
 
 ---
 
-## AI Agents
+## AI Agents & Supervisors
 
-| Agent | Role | Cycle |
-|:------|:-----|:------|
-| `DataQualityAgent` | Monitors DLQ, triggers auto-replay or alerts | 5 min |
-| `PipelineCoordinatorAgent` | Auto-chains downstream workflows on completion | 5 min |
-| `ResourceManagerAgent` | Throttles workers when DB pool > 85% | 5 min |
-| `FederalExtractionAgent` | Decides incremental vs full refresh per source | On demand |
-| `AlertAgent` | Emits Sentry/Slack alerts on failures | Event-driven |
+| Component | Module | Role | Cycle |
+|:----------|:-------|:-----|:------|
+| `AutonomyPlannerAgent` | `packages/agents/orchestration_agents/autonomy_planner.py` | LLM/deterministic planner with guardrails (dry-run by default) | 15 min |
+| `PipelineCoordinatorAgent` | `packages/agents/orchestration_agents/pipeline_coordinator.py` | Auto-chains downstream workflows on completion | 5 min |
+| `FederalExtractionAgent` | `packages/agents/extraction_agents/federal_extraction_agent.py` | Decides incremental vs full refresh per source | On demand |
+| `QualityMonitor` | `packages/supervisor/quality_monitor.py` | Monitors DLQ, triggers replay on `governance-quality-queue` or alerts | 5 min |
+| `ResourceMonitor` | `packages/supervisor/resource_monitor.py` | Monitors DB pool utilization (throttle warning 85%, pause 95%) | 60 sec |
 
 ---
 
