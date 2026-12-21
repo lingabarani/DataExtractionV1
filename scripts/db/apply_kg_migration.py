@@ -1,8 +1,18 @@
 """
-DataExtraction — Apply Knowledge Graph Migration 001
-=====================================================
-Applies `001_knowledge_graph_schema.sql` to PostgreSQL 16/18.
-Sets up schemas, enums, declarative partitions, indexes, and tables.
+DataExtraction — Legacy Knowledge Graph Migration Helper (DEPRECATED)
+====================================================================
+DEPRECATED: Do NOT use this script as the primary migration runner.
+It writes to `ops_dataextraction.schema_migrations`, creating a second
+migration ledger alongside `public.schema_migrations`.
+
+Single authoritative migration runner:
+    `packages/infrastructure/migration_manager.py`
+Single authoritative migrations directory:
+    `packages/infrastructure/migrations/`
+
+Retained temporarily for historical reference until the live database
+migration-ledger reconciliation described in
+`docs/database/MIGRATION_RECONCILIATION_PLAN.md` is completed.
 """
 
 import hashlib

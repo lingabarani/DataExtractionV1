@@ -2,7 +2,7 @@
 DataExtraction — Temporal Durable Orchestration Layer Configuration
 ===================================================================
 Single source of truth for:
-  - Exactly 6 Dedicated Agent Task Queues
+  - 8 Standardized Dedicated Agent Task Queues
   - Cluster host, namespace, and TLS connection parameters
   - Default execution timeouts, retry policies, and worker concurrency limits
 """
@@ -19,7 +19,7 @@ except ImportError:
         def __init__(self, *args, **kwargs):
             pass
 
-# ── Exactly 6 Standardized Agent Task Queues ──────────────────────────────
+# ── 8 Standardized Agent Task Queues ──────────────────────────────────────
 QUEUE_REGISTRY: str = os.getenv("QUEUE_REGISTRY", "registry-ingestion-queue")
 QUEUE_GEOSPATIAL: str = os.getenv("QUEUE_GEOSPATIAL", "geospatial-domain-queue")
 QUEUE_IDENTITY: str = os.getenv("QUEUE_IDENTITY", "identity-clustering-queue")

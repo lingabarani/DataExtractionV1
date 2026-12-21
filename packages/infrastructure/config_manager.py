@@ -29,7 +29,7 @@ _REPO_ROOT = _CURRENT_DIR.parent.parent
 _SKIP_DOTENV = os.getenv("DEX_SKIP_DOTENV", "").strip().lower() in ("1", "true", "yes", "on")
 for env_path in [_CURRENT_DIR / ".env", _CURRENT_DIR.parent / ".env", _REPO_ROOT / ".env"]:
     if env_path.exists() and not _SKIP_DOTENV:
-        load_dotenv(env_path, override=True)
+        load_dotenv(env_path, override=False)
 
 
 class ConfigurationError(Exception):
