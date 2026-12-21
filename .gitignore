@@ -36,6 +36,7 @@ coverage.xml
 secrets/
 
 # ── Data & Databases ──────────────────────────────────────────────────────────
+backups/
 *.sqlite
 *.sqlite3
 *.db

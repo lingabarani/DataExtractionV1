@@ -5,12 +5,16 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
 import yaml
 
 from packages.infrastructure.source_registry import (
+    SourceNotEnabledError,
+    SourceNotFoundError,
     get_enabled_sources,
     get_registry_summary,
     load_unified_source_registry,
+    require_source_enabled,
 )
 from packages.temporal.config import get_task_queues
 
@@ -87,3 +91,36 @@ def test_roshan_google_maps_workflow_defaults_to_fixture_mode():
                     )
                     return
     raise AssertionError("Could not find GoogleMapsWorkflowInput.mode default")
+
+
+def test_source_registry_runtime_guard_fails_closed():
+    with pytest.raises(SourceNotFoundError):
+        require_source_enabled("nonexistent-source-xyz")
+    with pytest.raises(SourceNotEnabledError):
+        require_source_enabled("sec")
+    with pytest.raises(SourceNotEnabledError):
+        require_source_enabled("MX:denue")
+
+
+def test_worker_geospatial_gates_roshan_worker_off_by_default():
+    worker_path = ROOT / "packages" / "temporal" / "workers" / "worker_geospatial.py"
+    if not worker_path.exists():
+        return
+    text = worker_path.read_text(encoding="utf-8")
+    if "ENABLE_ROSHAN_GMAPS_WORKER" in text:
+        assert 'os.getenv("ENABLE_ROSHAN_GMAPS_WORKER", "false")' in text
+
+
+def test_ci_and_compose_standardize_on_postgres_16():
+    files_to_check = [
+        ROOT / ".github" / "workflows" / "ci-backend.yml",
+        ROOT / ".github" / "workflows" / "contract-tests.yml",
+        ROOT / "infra" / "docker-compose.yml",
+        ROOT / "infra" / "docker-compose.temporal.yml",
+        ROOT / "deployments" / "local" / "compose.yaml",
+    ]
+    for path in files_to_check:
+        text = path.read_text(encoding="utf-8")
+        assert "postgres:15" not in text and "postgis:15" not in text, (
+            f"Stale PostgreSQL 15 image found in {path}"
+        )

@@ -1,14 +1,14 @@
 """
-DataExtraction — Unified Read-Only Source Registry Facade
-=======================================================
-Provides a single canonical view over all source registries in the repository:
+DataExtraction — Authoritative Unified Runtime Source Registry
+==============================================================
+Single runtime source registry and fail-closed activation guard aggregating:
   1. `packages/scrapers/us_enrichment/config/sources.py` (`US_SOURCES`)
   2. `services/discovery/.../adapters/connectors/registry.py` (`USA_OPEN_SOURCES`)
   3. `config/mexico_sources.yaml` (default-deny Mexico open-data catalog)
 
 Design constraints:
-  - Read-only aggregation: never enables a source, triggers network I/O, or
-    grants collection permission.
+  - Default-deny: unknown, draft, catalog-only, or disabled sources MUST raise
+    `SourceNotFoundError` / `SourceNotEnabledError` before live collection.
   - Preserves each underlying registry's `enabled` flag and approval metadata.
   - Lazy imports keep dependency direction acyclic.
 """
@@ -23,6 +23,42 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MEXICO_SOURCES_YAML = REPO_ROOT / "config" / "mexico_sources.yaml"
+
+
+class SourceRegistryError(PermissionError):
+    """Base error for source-registry enforcement failures."""
+
+
+class SourceNotFoundError(SourceRegistryError):
+    """Raised when an acquisition request targets an unregistered source."""
+
+
+class SourceNotEnabledError(SourceRegistryError):
+    """Raised when an acquisition request targets a disabled/unapproved source."""
+
+
+# Canonical alias map from short API/router trigger names to registry source IDs.
+SOURCE_ALIASES: Dict[str, str] = {
+    "sec": "SEC_EDGAR",
+    "edgar": "SEC_EDGAR",
+    "sam": "SAM_GOV",
+    "usaspending": "USASPENDING",
+    "propublica": "PROPUBLICA_990",
+    "cms": "SRC-US-008",
+    "fdic": "SRC-US-010",
+    "fda": "OPENFDA",
+    "openfda": "OPENFDA",
+    "bls": "BLS",
+    "bea": "BEA",
+    "eia": "EIA",
+    "usgs": "USGS",
+    "datagov": "DATA_GOV",
+    "census": "CENSUS_CBP",
+    "opencorporates": "OPENCORPORATES",
+    "denue": "MX:denue",
+    "denue_bulk": "MX:denue_bulk",
+    "siem": "MX:siem",
+}
 
 
 @dataclass(frozen=True)
@@ -161,10 +197,54 @@ def get_registry_summary() -> Dict[str, object]:
     }
 
 
+def resolve_source_id(source_key: str) -> str:
+    """Resolve short API aliases (e.g. 'sec' -> 'SEC_EDGAR') while preserving canonical IDs."""
+    raw = (source_key or "").strip()
+    if not raw:
+        return ""
+    return SOURCE_ALIASES.get(raw.lower(), raw)
+
+
+def get_source_entry(source_key: str) -> Optional[UnifiedSourceEntry]:
+    """Look up a source by canonical ID or alias (case-insensitive fallback)."""
+    resolved = resolve_source_id(source_key)
+    if not resolved:
+        return None
+    index = get_source_registry_index()
+    if resolved in index:
+        return index[resolved]
+    lower = resolved.lower()
+    for key, entry in index.items():
+        if key.lower() == lower:
+            return entry
+    return None
+
+
+def require_source_enabled(source_key: str) -> UnifiedSourceEntry:
+    """Fail-closed runtime gate: only registered AND explicitly enabled sources pass."""
+    entry = get_source_entry(source_key)
+    if entry is None:
+        raise SourceNotFoundError(
+            f"Source '{source_key}' is not registered in the authoritative source registry."
+        )
+    if not entry.enabled or entry.approval_status in {"catalog_only", "prohibited_bulk"}:
+        raise SourceNotEnabledError(
+            f"Source '{entry.source_id}' is disabled (approval_status='{entry.approval_status}')."
+        )
+    return entry
+
+
 __all__ = [
     "UnifiedSourceEntry",
+    "SourceRegistryError",
+    "SourceNotFoundError",
+    "SourceNotEnabledError",
+    "SOURCE_ALIASES",
     "load_unified_source_registry",
     "get_source_registry_index",
+    "get_source_entry",
+    "resolve_source_id",
+    "require_source_enabled",
     "get_enabled_sources",
     "get_registry_summary",
 ]

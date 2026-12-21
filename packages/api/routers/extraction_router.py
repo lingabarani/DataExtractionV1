@@ -19,6 +19,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from packages.api.dependencies import get_current_user, require_admin, UserPrincipal
+from packages.infrastructure.source_registry import (
+    SourceNotEnabledError,
+    SourceNotFoundError,
+    get_registry_summary,
+    load_unified_source_registry,
+    require_source_enabled,
+)
 
 logger = logging.getLogger("dataextraction.api.extraction")
 
@@ -97,6 +104,19 @@ def trigger_extraction(
     Admin privileges required. Scraper modules are loaded on demand.
     """
     src = payload.source.lower().strip()
+    if not payload.dry_run:
+        try:
+            require_source_enabled(src)
+        except SourceNotFoundError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
+        except SourceNotEnabledError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
     scraper = _load_scraper(src)
 
     logger.info(
@@ -124,9 +144,23 @@ def trigger_extraction(
 def list_extraction_sources(
     current_user: UserPrincipal = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List all registered statutory and geospatial scraper sources."""
+    """List all registered statutory, geospatial, and unified registry sources."""
+    entries = load_unified_source_registry()
     return {
         "federal_registries": ["sec", "cms", "fdic", "usaspending", "propublica", "sam"],
         "geospatial_engines": ["osm", "gmaps"],
         "available_sources": sorted(_SCRAPER_REGISTRY.keys()),
+        "registry_summary": get_registry_summary(),
+        "registry_sources": [
+            {
+                "source_id": e.source_id,
+                "name": e.name,
+                "country": e.country,
+                "channel": e.channel,
+                "enabled": e.enabled,
+                "approval_status": e.approval_status,
+                "registry_origin": e.registry_origin,
+            }
+            for e in entries
+        ],
     }

@@ -150,9 +150,23 @@ Execute only **after** backup verification and staging rehearsal on a restored c
 
 ---
 
-## 7. Open Sign-Off Decisions
+## 7. Verified Evidence & Backup Executed (2026-12-21)
 
-1. Owner approval of target PostgreSQL major version (`16` vs `18` vs `15` CI).
-2. Inspection of git diff for `005_audit_logs_and_compliance.sql` before updating `public.schema_migrations`.
-3. Confirmation of which objects from `022`–`027` already exist on `:5432/dataextraction` (note: `027_gmaps_stage1.sql` is uncommitted developer WIP — coordinate before baselining).
-4. Approval of `dataextraction` application role names before authoring `028_revoke_public_schema_create.sql`.
+- **Verified pre-reconciliation backup created:** `pg_dump.exe` (`PostgreSQL 18.6`, `C:\Program Files\PostgreSQL\18\bin\pg_dump.exe`) produced a **198,865,822-byte** compressed custom-format archive (`TOC_LINES=2199`, verified via `pg_restore.exe -l`), stored outside the repo during verification. `backups/` has been added to `.gitignore`.
+- **Line-ending protection added:** `.gitattributes` now enforces `packages/infrastructure/migrations/*.sql text eol=lf`.
+- **Exact `001`–`027` checksum & object audit completed (read-only):**
+  - `001`–`004`: `EXACT` match in both `public.schema_migrations` (5 rows) and `ops_dataextraction.schema_migrations` (21 rows).
+  - `005`: `DIFF(8f1aacab3a)` in `public.schema_migrations` (applied `2026-11-02`, 4 days before git commit `0465952` on `2026-11-06`), **`EXACT`** (`dd12d6f6bf`) in `ops_dataextraction.schema_migrations`.
+  - `006`, `007`, `015`–`020`: `LF_ONLY` drift in `ops_dataextraction.schema_migrations` (no SQL tampering).
+  - `023_enterprise_apollo_taxonomy_and_hierarchy.sql`: **6/6 tables present** on `:5432`.
+  - `024_v2_observation_master_search.sql`: **0/2 tables present** (`enterprise_v2` absent on `:5432`).
+  - `027_gmaps_stage1.sql` (uncommitted WIP): **0/21 tables present** on `:5432`.
+- **Verified `nspacl` before revoking `PUBLIC CREATE`:**
+  - All 5 schemas (`identity_resolution`, `master_dataextraction`, `raw_dataextraction`, `search_dataextraction`, `staging_dataextraction`) already grant explicit `UC` to `dex_user` (`{postgres=UC/postgres,=UC/postgres,dex_user=UC/postgres}`).
+  - Ready-to-apply SQL staged at [proposed_revoke_public_schema_create.sql](proposed_revoke_public_schema_create.sql) (kept outside `packages/infrastructure/migrations/` until uncommitted `027_gmaps_stage1.sql` numbering is finalized).
+
+## 8. Open Sign-Off Decisions
+
+1. Owner approval before applying ledger unification transactions to `public.schema_migrations` / `ops_dataextraction.schema_migrations` on `:5432`.
+2. Host workstation PostgreSQL major version decision: CI and Docker Compose are now standardized on **PostgreSQL 16** (`postgis/postgis:16-3.4` / `postgres:16`); host Windows remains `PostgreSQL 18.6` (do not downgrade destructively).
+3. Final confirmation of `022`–`027` baselining and permanent numbering before promoting `proposed_revoke_public_schema_create.sql` to `028_revoke_public_schema_create.sql`.

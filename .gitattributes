@@ -1,0 +1,2 @@
+# Prevent Windows CRLF vs Linux LF checksum drift on SQL migration files.
+packages/infrastructure/migrations/*.sql text eol=lf

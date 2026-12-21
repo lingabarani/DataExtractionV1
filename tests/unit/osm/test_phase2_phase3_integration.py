@@ -203,21 +203,38 @@ class TestPhase2NormalizationAndConnector(unittest.TestCase):
         self.assertEqual(stats["errors"], 0)
 
     def test_openmap_connector_reconcile_checkpoints(self):
-        """Tests reconciliation between disk export files and SQLite checkpoint DB."""
-        # Setup fake export files
+        """Tests reconciliation between disk export files and isolated checkpoint state (no live DB coupling)."""
         export_dir = os.path.join(self.temp_dir, "data", "export", "alabama")
         os.makedirs(export_dir, exist_ok=True)
         with open(os.path.join(export_dir, "healthcare.json"), "w", encoding="utf-8") as f:
             json.dump([{"name": "Clinic 1"}, {"name": "Clinic 2"}], f)
 
-        connector = OpenMapConnector(workspace_dir=self.temp_dir)
-        report = connector.reconcile_checkpoints(dry_run=False)
+        state_store = {}
+
+        class _InMemoryCheckpointManager:
+            def __init__(self, _workspace_dir):
+                pass
+
+            def get_field_status(self, state_name, field_name):
+                return state_store.get((state_name, field_name))
+
+            def set_field_status(self, state_name, field_name, status, records_collected=0):
+                state_store[(state_name, field_name)] = {
+                    "status": status,
+                    "records_collected": records_collected,
+                }
+
+            def sync_to_legacy_json(self):
+                return None
+
+        with patch("packages.scrapers.open_map.connector.EnterpriseCheckpointManager", _InMemoryCheckpointManager):
+            connector = OpenMapConnector(workspace_dir=self.temp_dir)
+            report = connector.reconcile_checkpoints(dry_run=False)
 
         self.assertEqual(report["states_inspected"], 1)
         self.assertEqual(report["exports_found"], 1)
         self.assertEqual(report["updated_records"], 1)
 
-        # Field status should now be completed in checkpoint DB
         status = connector.checkpoint_manager.get_field_status("Alabama", "healthcare")
         self.assertIsNotNone(status)
         self.assertEqual(status["status"], "COMPLETED")

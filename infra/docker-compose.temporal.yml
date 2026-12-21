@@ -10,7 +10,7 @@ networks:
 
 services:
   postgres-temporal:
-    image: postgres:15
+    image: postgres:16
     container_name: dex-temporal-postgres
     environment:
       POSTGRES_PASSWORD: temporal
