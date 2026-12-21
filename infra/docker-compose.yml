@@ -560,8 +560,8 @@ services:
   # ── Next.js Frontend (port 3000) ─────────────────────────────────────────
   web:
     build:
-      context: ../apps/customer-portal
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: apps/customer-portal/Dockerfile
       args:
         # API URL as seen by the browser — always the external port 8000
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
@@ -579,10 +579,11 @@ services:
       - dataextraction
   admin-web:
     build:
-      context: ../apps/admin-portal
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: apps/admin-portal/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-DataExtraction}
     container_name: dex-admin-portal
     restart: unless-stopped
     depends_on:
@@ -591,6 +592,6 @@ services:
     environment:
       - NODE_ENV=production
     ports:
-      - "3001:3000"
+      - "3001:3001"
     networks:
       - dataextraction

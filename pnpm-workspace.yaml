@@ -1,3 +1,4 @@
 packages:
   - "apps/admin-portal"
   - "apps/customer-portal"
+  - "packages/shared-ui"

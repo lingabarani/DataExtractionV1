@@ -22,8 +22,39 @@
       }
     ],
     "paths": {
+      "@/components/ui/*": [
+        "../../packages/shared-ui/src/components/ui/*"
+      ],
+      "@/components/theme-provider": [
+        "../../packages/shared-ui/src/components/theme-provider"
+      ],
+      "@/components/theme-toggle": [
+        "../../packages/shared-ui/src/components/theme-toggle"
+      ],
+      "@/lib/*": [
+        "../../packages/shared-ui/src/lib/*"
+      ],
       "@/*": [
         "./src/*"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react/jsx-runtime": [
+        "./node_modules/@types/react/jsx-runtime"
+      ],
+      "react/jsx-dev-runtime": [
+        "./node_modules/@types/react/jsx-dev-runtime"
+      ],
+      "react-dom": [
+        "./node_modules/@types/react-dom"
+      ],
+      "leaflet": [
+        "./node_modules/@types/leaflet"
+      ],
+      "*": [
+        "./node_modules/*",
+        "./node_modules/@types/*"
       ]
     },
     "target": "ES2017"

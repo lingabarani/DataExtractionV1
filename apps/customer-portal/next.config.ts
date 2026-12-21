@@ -1,3 +1,4 @@
+import path from "path";
 import type { NextConfig } from "next";
 
 const securityHeaders = [
@@ -12,14 +13,22 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  ...(process.env.CI
-    ? {
-        experimental: {
+  experimental: {
+    externalDir: true,
+    ...(process.env.CI
+      ? {
           cpus: 1,
           workerThreads: false,
-        },
-      }
-    : {}),
+        }
+      : {}),
+  },
+  webpack: (config) => {
+    config.resolve.modules = [
+      path.resolve(__dirname, "node_modules"),
+      ...(config.resolve.modules || ["node_modules"]),
+    ];
+    return config;
+  },
   async headers() {
     return [
       {
