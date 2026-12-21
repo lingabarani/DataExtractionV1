@@ -12,6 +12,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from packages.infrastructure.config_manager import config_manager
+from packages.infrastructure.source_registry import (
+    get_source_entry,
+    require_source_enabled,
+)
 from packages.scrapers.base_scraper import BaseScraper, CircuitBreakerOpenException
 
 # Ensure gmaps_scraper package is accessible on sys.path
@@ -35,16 +40,32 @@ class GMapsScraper(BaseScraper):
 
     def __init__(
         self,
-        rate_limit_per_second: float = 8.0,
-        circuit_failure_threshold: int = 5,
-        circuit_cooldown_seconds: float = 45.0,
+        rate_limit_per_second: Optional[float] = None,
+        circuit_failure_threshold: Optional[int] = None,
+        circuit_cooldown_seconds: Optional[float] = None,
     ):
+        resolved_rps = float(
+            rate_limit_per_second
+            if rate_limit_per_second is not None
+            else (config_manager.get("GMAPS_RATE_LIMIT_RPS", "8.0") or "8.0")
+        )
+        resolved_threshold = int(
+            circuit_failure_threshold
+            if circuit_failure_threshold is not None
+            else (config_manager.get("GMAPS_CIRCUIT_FAILURE_THRESHOLD", "5") or "5")
+        )
+        resolved_cooldown = float(
+            circuit_cooldown_seconds
+            if circuit_cooldown_seconds is not None
+            else (config_manager.get("GMAPS_CIRCUIT_COOLDOWN_SECONDS", "45.0") or "45.0")
+        )
         super().__init__(
             name="GMAPS_GEOSPATIAL",
-            rate_limit_per_second=rate_limit_per_second,
-            circuit_failure_threshold=circuit_failure_threshold,
-            circuit_cooldown_seconds=circuit_cooldown_seconds,
+            rate_limit_per_second=resolved_rps,
+            circuit_failure_threshold=resolved_threshold,
+            circuit_cooldown_seconds=resolved_cooldown,
         )
+        self.source_id = "GOOGLE_MAPS_PLACES"
 
     def scrape(
         self,
@@ -68,9 +89,13 @@ class GMapsScraper(BaseScraper):
         """
         self._check_circuit()
         start_time = time.time()
+        source_entry = get_source_entry(self.source_id)
+        if not dry_run:
+            # Fail closed unless explicitly enabled in the authoritative source registry.
+            source_entry = require_source_enabled(self.source_id)
         logger.info(
-            "[%s] Starting extraction: region=%s, vertical=%s, limit=%s, dry_run=%s",
-            self.name, region, vertical, limit, dry_run
+            "[%s] Starting extraction: source_id=%s region=%s, vertical=%s, limit=%s, dry_run=%s",
+            self.name, self.source_id, region, vertical, limit, dry_run
         )
 
         from gmaps_scraper.config import load_config
@@ -105,6 +130,9 @@ class GMapsScraper(BaseScraper):
                 return {
                     "status": "SUCCESS",
                     "mode": "dry_run",
+                    "source_id": self.source_id,
+                    "source_enabled": bool(source_entry.enabled) if source_entry else False,
+                    "approval_status": source_entry.approval_status if source_entry else "unregistered",
                     "region": region,
                     "vertical": vertical,
                     "planned_tasks": plan.get("tasks_total", 0),
@@ -142,6 +170,9 @@ class GMapsScraper(BaseScraper):
             return {
                 "status": "SUCCESS",
                 "mode": "live",
+                "source_id": self.source_id,
+                "source_enabled": bool(source_entry.enabled) if source_entry else False,
+                "approval_status": source_entry.approval_status if source_entry else "unregistered",
                 "region": region,
                 "vertical": vertical,
                 "collected": len(collected_places),

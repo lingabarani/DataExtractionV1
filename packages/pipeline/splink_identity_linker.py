@@ -171,12 +171,101 @@ class SplinkIdentityLinker:
 
         return results
 
+    async def adjudicate_quarantine(
+        self,
+        results: List[Dict[str, Any]],
+        records_lookup: Dict[str, Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """
+        Adjudicates matches in QUARANTINE_REVIEW using the LLMEntityResolver.
+        Upgrades verified semantic matches to AUTO_MERGE_LLM or DISTINCT_LLM.
+        """
+        try:
+            from packages.domain.llm_entity_resolver import llm_entity_resolver
+        except ImportError:
+            from domain.llm_entity_resolver import llm_entity_resolver
+
+        quarantine_pairs = []
+        indices = []
+        for idx, res in enumerate(results):
+            if res.get("decision") == "QUARANTINE_REVIEW":
+                rec_l = records_lookup.get(res["source_id"], {})
+                rec_r = records_lookup.get(res["target_id"], {})
+                prob = float(res.get("match_probability", 0.80))
+                quarantine_pairs.append((rec_l, rec_r, prob))
+                indices.append(idx)
+
+        if not quarantine_pairs:
+            return results
+
+        adjudications = await llm_entity_resolver.adjudicate_batch(quarantine_pairs)
+
+        for idx, adj in zip(indices, adjudications):
+            orig = results[idx]
+            orig["adjudication"] = {
+                "decision": adj.decision,
+                "confidence": adj.confidence,
+                "reasoning": adj.reasoning,
+                "method": adj.method,
+                "score_adjustment": adj.score_adjustment,
+            }
+            if adj.decision == "MERGE":
+                orig["decision"] = "AUTO_MERGE_LLM"
+                orig["match_probability"] = min(1.0, orig["match_probability"] + adj.score_adjustment)
+            elif adj.decision == "SEPARATE":
+                orig["decision"] = "DISTINCT_LLM"
+                orig["match_probability"] = max(0.0, orig["match_probability"] + adj.score_adjustment)
+
+        return results
+
+    def adjudicate_quarantine_sync(
+        self,
+        results: List[Dict[str, Any]],
+        records_lookup: Dict[str, Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """
+        Synchronous heuristic adjudication for pipeline steps without active async loops.
+        """
+        try:
+            from packages.domain.llm_entity_resolver import llm_entity_resolver
+        except ImportError:
+            from domain.llm_entity_resolver import llm_entity_resolver
+
+        for res in results:
+            if res.get("decision") == "QUARANTINE_REVIEW":
+                rec_l = records_lookup.get(res["source_id"], {})
+                rec_r = records_lookup.get(res["target_id"], {})
+                prob = float(res.get("match_probability", 0.80))
+                adj = llm_entity_resolver.heuristic_adjudicate(rec_l, rec_r, prior_prob=prob)
+
+                res["adjudication"] = {
+                    "decision": adj.decision,
+                    "confidence": adj.confidence,
+                    "reasoning": adj.reasoning,
+                    "method": adj.method,
+                    "score_adjustment": adj.score_adjustment,
+                }
+                if adj.decision == "MERGE":
+                    res["decision"] = "AUTO_MERGE_LLM"
+                    res["match_probability"] = min(1.0, res["match_probability"] + adj.score_adjustment)
+                elif adj.decision == "SEPARATE":
+                    res["decision"] = "DISTINCT_LLM"
+                    res["match_probability"] = max(0.0, res["match_probability"] + adj.score_adjustment)
+
+        return results
+
 
 # Singleton instance
 splink_linker = SplinkIdentityLinker()
 
+# Canonical aliases preserved for callers importing from packages.domain.splink_engine
+SplinkEngine = SplinkIdentityLinker
+splink_engine = splink_linker
+
 __all__ = [
     "SplinkIdentityLinker",
+    "SplinkEngine",
     "splink_linker",
+    "splink_engine",
 ]
 

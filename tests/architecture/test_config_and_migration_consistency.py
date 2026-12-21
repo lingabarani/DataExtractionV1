@@ -124,3 +124,15 @@ def test_ci_and_compose_standardize_on_postgres_16():
         assert "postgres:15" not in text and "postgis:15" not in text, (
             f"Stale PostgreSQL 15 image found in {path}"
         )
+
+
+def test_domain_and_pipeline_dedup_and_splink_share_single_canonical_class():
+    from packages.domain.deduplication import Deduplicator as DomainDeduplicator
+    from packages.domain.splink_engine import SplinkIdentityLinker as DomainSplink
+    from packages.pipeline.deduplicator import Deduplicator as PipelineDeduplicator
+    from packages.pipeline.splink_identity_linker import SplinkIdentityLinker as PipelineSplink
+
+    assert DomainDeduplicator is PipelineDeduplicator
+    assert DomainSplink is PipelineSplink
+    assert hasattr(PipelineSplink, "adjudicate_quarantine")
+    assert hasattr(PipelineSplink, "adjudicate_quarantine_sync")

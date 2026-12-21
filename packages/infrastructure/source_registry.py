@@ -55,6 +55,8 @@ SOURCE_ALIASES: Dict[str, str] = {
     "datagov": "DATA_GOV",
     "census": "CENSUS_CBP",
     "opencorporates": "OPENCORPORATES",
+    "gmaps": "GOOGLE_MAPS_PLACES",
+    "google_maps": "GOOGLE_MAPS_PLACES",
     "denue": "MX:denue",
     "denue_bulk": "MX:denue_bulk",
     "siem": "MX:siem",
@@ -164,10 +166,45 @@ def _load_mexico_sources(config_path: Path = MEXICO_SOURCES_YAML) -> List[Unifie
     return entries
 
 
+def _load_geospatial_sources() -> List[UnifiedSourceEntry]:
+    """Geospatial connectors governed by the authoritative default-deny registry."""
+    return [
+        UnifiedSourceEntry(
+            source_id="GOOGLE_MAPS_PLACES",
+            name="Google Maps Places Discovery",
+            country="GLOBAL",
+            channel="scraping",
+            enabled=False,
+            approval_status="default_deny",
+            registry_origin="packages/scrapers/google_maps/gmaps_scraper.py",
+            base_url="https://www.google.com/search?tbm=map",
+            requires_key=False,
+            rate_limit_rps=8.0,
+            description=(
+                "Canonical Google Maps geospatial acquisition source. Disabled by default "
+                "until source-rights and anti-bot policy approval are recorded."
+            ),
+        ),
+        UnifiedSourceEntry(
+            source_id="OSM_OVERPASS",
+            name="OpenStreetMap Overpass API",
+            country="GLOBAL",
+            channel="api",
+            enabled=False,
+            approval_status="default_deny",
+            registry_origin="packages/scrapers/open_map/connector.py",
+            requires_key=False,
+            rate_limit_rps=1.0,
+            description="OpenStreetMap Overpass bounding-box POI acquisition source.",
+        ),
+    ]
+
+
 def load_unified_source_registry() -> List[UnifiedSourceEntry]:
-    """Return all known sources across US, discovery inventory, and Mexico catalogs."""
+    """Return all known sources across US, geospatial, discovery inventory, and Mexico catalogs."""
     return [
         *_load_us_enrichment_sources(),
+        *_load_geospatial_sources(),
         *_load_discovery_inventory(),
         *_load_mexico_sources(),
     ]

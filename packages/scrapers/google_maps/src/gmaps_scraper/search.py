@@ -3,6 +3,25 @@ from typing import Any, Dict, List, Optional, Tuple
 from .models import PlaceStub
 from .parser_state import strip_google_xssi_prefix, extract_app_initialization_state
 
+BLOCK_SIGNALS: Tuple[str, ...] = (
+    "sorry/index",
+    "/sorry/",
+    "recaptcha",
+    "unusual traffic",
+    "detected unusual",
+    "accounts.google.com",
+)
+
+
+def detect_block_signal(raw_text: str, *, final_url: Optional[str] = None) -> Optional[str]:
+    """Detect CAPTCHA / soft-block markers so acquisition halts cleanly without evasion."""
+    haystack_url = (final_url or "").lower()
+    haystack_body = (raw_text or "")[:4096].lower()
+    for signal in BLOCK_SIGNALS:
+        if signal in haystack_url or signal in haystack_body:
+            return signal
+    return None
+
 def build_search_pb(
     lat: float,
     lng: float,
