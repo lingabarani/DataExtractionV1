@@ -1518,6 +1518,23 @@ class PipelineOrchestrator:
                         try:
                             resp = await http_client.get(url)
                             http_status = resp.status_code
+
+                            # MANDATORY: Persist raw RPC response BEFORE parsing (SHA-256 JSONL evidence).
+                            try:
+                                from .raw_store import GoogleMapsRawStore
+                                raw_store = GoogleMapsRawStore(
+                                    base_dir=getattr(self.config, "raw_data_dir", "data/raw")
+                                )
+                                raw_store.persist_raw_payload(
+                                    run_id=str(eff_task_id),
+                                    section="search_rpc",
+                                    external_id=f"{tile.tile_id}_p{page_idx + 1}",
+                                    payload=resp.text,
+                                    http_status=http_status,
+                                )
+                            except Exception as raw_err:
+                                logger.warning("Raw-first JSONL capture failed for tile %s: %s", tile.tile_id, raw_err)
+
                             from .http import _is_blocked_response
                             from .search import (
                                 BlockedAccessError,
@@ -1659,7 +1676,7 @@ class PipelineOrchestrator:
                         pg_conn = get_connection()
                         if pg_conn:
                             try:
-                                reserved = gmaps_p0_ledger.reserve_business(
+                                allowed, already_reserved = gmaps_p0_ledger.reserve_business_idempotent(
                                     pg_conn,
                                     run_id=str(eff_task_id),
                                     country_code=country_code,
@@ -1671,9 +1688,11 @@ class PipelineOrchestrator:
                                     cid=str(stub.cid),
                                 )
                                 pg_conn.commit()
-                                if not reserved:
+                                if not allowed:
                                     dup_in_tile += 1
                                     continue
+                                if already_reserved:
+                                    logger.debug("Idempotent re-entry for reserved place %s", stub.place_id or stub.cid)
                             finally:
                                 release_connection(pg_conn)
                     except Exception as res_err:

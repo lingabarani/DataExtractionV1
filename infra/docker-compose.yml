@@ -526,6 +526,27 @@ services:
     networks:
       - dataextraction
 
+  # ── SearXNG Meta-Search Engine (Stage 2 Website Discovery) ───────────────
+  searxng:
+    image: searxng/searxng:2024.12.22-d1d241d4e
+    container_name: dex-searxng
+    restart: unless-stopped
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?SEARXNG_SECRET is required}
+      - SEARXNG_BASE_URL=http://localhost:8080/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - dataextraction
+
   # ── Temporal Worker: Agent 8 — Website Intelligence & Candidate Resolution ─
   worker-website-intelligence:
     build:
@@ -545,6 +566,7 @@ services:
     environment:
       - TEMPORAL_HOST=temporal:7233
       - POSTGRES_HOST=postgres
+      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-http://searxng:8080}
       - WORKER_TYPE=website_intelligence
     command: ["python", "-m", "packages.temporal.workers.worker_website_intelligence"]
     volumes:

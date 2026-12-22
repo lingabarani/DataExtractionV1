@@ -254,3 +254,29 @@ def test_stage2_searxng_settings_hardened() -> None:
     assert "secret_key:" not in cfg_text
 
 
+def test_runtime_call_graph_wiring_verified() -> None:
+    orch_src = (
+        REPO_ROOT / "packages" / "scrapers" / "google_maps" / "src" / "gmaps_scraper" / "orchestrator.py"
+    ).read_text(encoding="utf-8")
+    assert "GoogleMapsRawStore(" in orch_src
+    assert "raw_store.persist_raw_payload(" in orch_src
+    assert "gmaps_p0_ledger.reserve_business_idempotent(" in orch_src
+    # Confirm raw capture happens BEFORE strict RPC parsing
+    assert orch_src.index("raw_store.persist_raw_payload(") < orch_src.index("parse_search_rpc_strict(")
+
+    w8_src = (
+        REPO_ROOT / "packages" / "temporal" / "activities" / "website_intelligence_activities.py"
+    ).read_text(encoding="utf-8")
+    assert "classify_industry_taxonomy(" in w8_src
+    assert "score_enriched_profile(" in w8_src
+    assert "taxonomy_classified" in w8_src
+
+    compose_src = (REPO_ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "dex-searxng" in compose_src
+    assert "SEARXNG_SECRET" in compose_src
+    assert "SEARXNG_BASE_URL" in compose_src
+    assert "minio:" in compose_src
+    assert "ollama:" in compose_src
+
+
+

@@ -107,3 +107,16 @@ class WebsiteDiscoverer:
                 await client.aclose()
 
         return None, "gmaps_rpc_empty"
+
+
+def build_default_website_discoverer() -> WebsiteDiscoverer:
+    """Factory wiring SearXNGClient from SEARXNG_BASE_URL into WebsiteDiscoverer."""
+    try:
+        from services.discovery.src.dataextraction_discovery.adapters.search.searxng_client import (
+            SearXNGClient,
+        )
+        sx = SearXNGClient()
+        return WebsiteDiscoverer(searxng_client=sx if sx.configured else None)
+    except Exception:
+        return WebsiteDiscoverer()
+

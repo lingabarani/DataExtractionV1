@@ -470,8 +470,33 @@ async def run_website_crawl_and_enrichment_activity(
             prof = extracted_profile.get("profile") or {}
 
             overview = prof.get("overview")
+            from packages.enrichment.industry_taxonomy import classify_industry_taxonomy
+            from packages.enrichment.confidence import score_enriched_profile
+
+            naics_res = classify_industry_taxonomy(
+                llm_primary_industry=prof.get("industry"),
+                stage1_category=c.get("category") or c.get("primary_category"),
+                text_evidence=f"{overview or ''} {' '.join(prof.get('services') or [])}",
+            )
+            _conf_scores, _overall_conf = score_enriched_profile(
+                {
+                    "company_name": c.get("name"),
+                    "taxonomy_code": naics_res.taxonomy_code,
+                    "primary_industry": naics_res.primary_industry,
+                    "summary": overview or "",
+                    "tech_stack": [t[3] for t in tech_stack_records if t[0] == domain],
+                    "business_contacts": contacts,
+                    "leadership_cues": [p for p in people_records if p[0] == place_id],
+                },
+                website_verified=bool(c.get("is_reachable", True)),
+                llm_used=False,
+                crawled_pages_count=len(pages_raw),
+            )
+            stats["taxonomy_classified"] = stats.get("taxonomy_classified", 0) + (1 if naics_res.matched else 0)
+            stats["last_overall_confidence"] = _overall_conf
+            resolved_industry = naics_res.primary_industry if naics_res.matched else prof.get("industry")
             if overview and company_id:
-                profile_updates.append((company_id, overview, prof.get("industry")))
+                profile_updates.append((company_id, overview, resolved_industry))
 
             for svc_name in (prof.get("services") or []):
                 if not svc_name:
