@@ -136,3 +136,55 @@ def test_stage2_confidence_scoring_honest_when_unclassified() -> None:
     )
     assert scores["industry_taxonomy"] == 0.0
     assert 0.0 <= overall <= 1.0
+
+
+def test_stage1_orchestrator_uses_strict_search_rpc() -> None:
+    src = (
+        REPO_ROOT / "packages" / "scrapers" / "google_maps" / "src" / "gmaps_scraper" / "orchestrator.py"
+    ).read_text(encoding="utf-8")
+    assert "parse_search_rpc_strict(" in src
+    assert "except BlockedAccessError" in src
+    assert "except GoogleMapsParseError" in src
+
+
+def test_stage1_ncua_source_tag_not_hardcoded_fdic() -> None:
+    src = (REPO_ROOT / "packages" / "scrapers" / "federal" / "fetch_fdic.py").read_text(encoding="utf-8")
+    assert '_upsert(cur, lead, source="NCUA")' in src
+    assert 'resolved_source = source or record.get("api_source") or "FDIC"' in src
+
+
+def test_stage2_agent8_enforces_robots_txt_before_crawl() -> None:
+    src = (
+        REPO_ROOT / "packages" / "temporal" / "activities" / "website_intelligence_activities.py"
+    ).read_text(encoding="utf-8")
+    assert "robots_checker = get_robots()" in src
+    assert "await robots_checker.allowed(start_url)" in src
+    assert "domains_robots_blocked" in src
+
+
+def test_stage2_ollama_client_supports_pydantic_json_schema() -> None:
+    from pydantic import BaseModel
+    from packages.infrastructure.ollama_client import OllamaClient
+
+    class CompanySummary(BaseModel):
+        company_name: str
+        industry: str
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        # Verify native JSON Schema passed via Ollama `format`
+        assert isinstance(body["format"], dict)
+        assert "properties" in body["format"]
+        return httpx.Response(
+            200,
+            json={"response": json.dumps({"company_name": "Acme Corp", "industry": "SaaS"})},
+        )
+
+    client = OllamaClient(config={"base_url": "http://localhost:11434", "enabled": True})
+    client._client = httpx.AsyncClient(
+        base_url="http://localhost:11434",
+        transport=httpx.MockTransport(handler),
+    )
+    out = asyncio.run(client.generate_structured("summarize", response_model=CompanySummary))
+    assert out == {"company_name": "Acme Corp", "industry": "SaaS"}
+

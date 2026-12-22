@@ -1519,6 +1519,11 @@ class PipelineOrchestrator:
                             resp = await http_client.get(url)
                             http_status = resp.status_code
                             from .http import _is_blocked_response
+                            from .search import (
+                                BlockedAccessError,
+                                GoogleMapsParseError,
+                                parse_search_rpc_strict,
+                            )
                             if _is_blocked_response(resp):
                                 block_msg = f"Access blocked/rate-limited (HTTP {http_status}); halting tile without rotation"
                                 tile.status = "blocked"
@@ -1538,7 +1543,34 @@ class PipelineOrchestrator:
                                 })
                                 logger.error("[BLOCKED] Tile %s halted: %s", tile.tile_id, block_msg)
                                 return
-                            page_stubs = parse_search_rpc_response(resp.text)
+                            try:
+                                page_stubs, pagination_status = parse_search_rpc_strict(
+                                    resp.text,
+                                    requested_count=20,
+                                    final_url=str(resp.url),
+                                )
+                            except BlockedAccessError as blk_exc:
+                                block_msg = str(blk_exc)
+                                tile.status = "blocked"
+                                tile.last_error = block_msg
+                                await _save_tile_state(tile, {
+                                    "status": "blocked",
+                                    "attempts": tile.attempts,
+                                    "retry_count": tile.retry_count,
+                                    "last_error": block_msg,
+                                    "http_status": http_status,
+                                })
+                                self.emit_event("tile_blocked", {
+                                    "tile_id": tile.tile_id,
+                                    "task_id": eff_task_id,
+                                    "http_status": http_status,
+                                    "error": block_msg,
+                                })
+                                logger.error("[BLOCKED] Tile %s halted: %s", tile.tile_id, block_msg)
+                                return
+                            except GoogleMapsParseError as parse_exc:
+                                # Do not silently treat malformed RPC payloads as empty tiles.
+                                raise parse_exc
                             page_ok = True
                             tile_success = True
                             pages_fetched += 1
@@ -1560,8 +1592,8 @@ class PipelineOrchestrator:
                                             http_status=http_status,
                                             offset_or_cursor=str(offset_val),
                                             requested_count=20,
-                                            pagination_status="has_more" if len(page_stubs) >= 20 else "confirmed_end",
-                                            has_more=len(page_stubs) >= 20,
+                                            pagination_status=pagination_status,
+                                            has_more=(pagination_status == "has_more"),
                                         )
                                         pg_conn.commit()
                                     finally:

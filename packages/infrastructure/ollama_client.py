@@ -226,20 +226,14 @@ class OllamaClient:
         timeout: Optional[float] = None,
         temperature: float = 0.0,
         num_ctx: int = 2048,
+        response_model: Optional[Any] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Executes a prompt against the Ollama model with strict JSON formatting.
-        Guarantees structured output parsing or returns None on failure.
-
-        Args:
-            prompt: User-provided text prompt.
-            system: Optional system instructions/schema guidelines.
-            timeout: Optional SLA timeout override (seconds).
-            temperature: Sampling temperature (default 0.0 for deterministic extraction).
-            num_ctx: Context window size (default 2048).
-
-        Returns:
-            Parsed JSON dictionary, or None if the request failed or circuit breaker is open.
+        When `response_model` (a Pydantic BaseModel subclass) is supplied, enforces
+        its JSON Schema natively via Ollama's `format` field and validates the parsed
+        output with `response_model.model_validate()`, preserving pooling, semaphore,
+        and 3-state circuit breaker protection.
         """
         if not self.is_available():
             logger.debug("Ollama generation skipped: circuit breaker is %s", self.state)
@@ -247,10 +241,14 @@ class OllamaClient:
 
         t0 = time.time()
         req_timeout = timeout or self.timeout
+        format_spec: Any = "json"
+        if response_model is not None and hasattr(response_model, "model_json_schema"):
+            format_spec = response_model.model_json_schema()
+
         payload: Dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
-            "format": "json",
+            "format": format_spec,
             "stream": False,
             "keep_alive": self.keep_alive,
             "options": {
@@ -276,6 +274,10 @@ class OllamaClient:
             if not isinstance(parsed, dict):
                 logger.warning("Ollama response was valid JSON but not a dictionary: %s", raw_response)
                 return None
+
+            if response_model is not None and hasattr(response_model, "model_validate"):
+                validated = response_model.model_validate(parsed)
+                parsed = validated.model_dump()
 
             self._record_success(duration_ms)
             logger.info("Ollama structured inference succeeded in %.2fms", duration_ms)

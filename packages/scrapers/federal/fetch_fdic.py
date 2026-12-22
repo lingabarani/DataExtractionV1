@@ -51,9 +51,10 @@ OUTPUT_DIR  = Path("output/us/bulk/fdic_ncua")
 BATCH_COMMIT= 100
 
 
-def _upsert(cur, record: dict):
+def _upsert(cur, record: dict, source: Optional[str] = None):
     from packages.infrastructure.staging_writer import upsert_staging_record
-    upsert_staging_record(cur, record, source="FDIC")
+    resolved_source = source or record.get("api_source") or "FDIC"
+    upsert_staging_record(cur, record, source=resolved_source)
 
 
 # ── FDIC ──────────────────────────────────────────────────────────────────────
@@ -328,7 +329,7 @@ def fetch_ncua(conn, cur, dry_run: bool, limit: int = 0, stats: dict | None = No
                     }
                     try:
                         if not dry_run:
-                            _upsert(cur, lead)
+                            _upsert(cur, lead, source="NCUA")
                         inserted += 1
                         if dry_run and inserted <= 2:
                             print(f"  [DRY NCUA] {name} | CEO={ceo} | phone={phone}")

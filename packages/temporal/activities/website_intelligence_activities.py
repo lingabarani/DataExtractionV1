@@ -362,6 +362,7 @@ async def run_website_crawl_and_enrichment_activity(
 
     stats = {
         "domains_crawled": 0,
+        "domains_robots_blocked": 0,
         "contacts_saved": 0,
         "executives_saved": 0,
         "services_saved": 0,
@@ -383,6 +384,19 @@ async def run_website_crawl_and_enrichment_activity(
         company_id = c.get("company_id")
 
         _safe_heartbeat({"stage": "crawling", "domain": domain, "index": idx, "total": len(verified_candidates)})
+
+        # Enforce robots.txt policy (RFC 9309, fail-closed on 5xx/unreachable) before crawling
+        try:
+            robots_checker = get_robots()
+            allowed = await robots_checker.allowed(start_url)
+            if not allowed:
+                stats["domains_robots_blocked"] += 1
+                logger.info("Skipping %s: disallowed by robots.txt policy", start_url)
+                continue
+        except Exception as robots_exc:
+            stats["domains_robots_blocked"] += 1
+            logger.warning("Skipping %s: robots.txt check failed closed (%s)", start_url, robots_exc)
+            continue
 
         pages_raw = {}
         headers_collected: Dict[str, str] = {}
