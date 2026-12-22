@@ -31,6 +31,16 @@ from packages.temporal.activities.federal_activities import (
     run_sam_gov_activity,
     enrich_gleif_lei_activity,
 )
+from packages.temporal.activities.open_data_activities import (
+    run_sam_gov_extraction_activity,
+    run_census_cbp_extraction_activity,
+    run_openfda_extraction_activity,
+    run_bls_extraction_activity,
+    run_bea_extraction_activity,
+    run_eia_extraction_activity,
+    run_usgs_extraction_activity,
+    run_datagov_extraction_activity,
+)
 from packages.temporal.activities.pipeline_activities import normalize_batch_activity
 from packages.temporal.activities.storage_activities import (
     ingest_kg_observation_activity,
@@ -38,6 +48,7 @@ from packages.temporal.activities.storage_activities import (
 )
 from packages.temporal.workflows.w1_registry_workflow import Agent1RegistryWorkflow
 from packages.temporal.workflows.federal_ingestion_workflow import FederalIngestionWorkflow
+from packages.temporal.workflows.open_data_ingestion_workflow import OpenDataIngestionWorkflow
 from packages.temporal.workflows.master_orchestrator import MasterOrchestrator
 
 logging.basicConfig(
@@ -63,6 +74,14 @@ async def run_worker():
         run_propublica_activity,
         run_sam_gov_activity,
         enrich_gleif_lei_activity,
+        run_sam_gov_extraction_activity,
+        run_census_cbp_extraction_activity,
+        run_openfda_extraction_activity,
+        run_bls_extraction_activity,
+        run_bea_extraction_activity,
+        run_eia_extraction_activity,
+        run_usgs_extraction_activity,
+        run_datagov_extraction_activity,
         normalize_batch_activity,
         ingest_kg_observation_activity,
         storage_query_activity,
@@ -71,6 +90,7 @@ async def run_worker():
         MasterOrchestrator,
         Agent1RegistryWorkflow,
         FederalIngestionWorkflow,
+        OpenDataIngestionWorkflow,
     ]
 
     primary_worker = Worker(

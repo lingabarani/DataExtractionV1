@@ -1,6 +1,6 @@
 """
 OpenDirectories business REST API connector.
-Source: https://oclajxwxyxorlfhahoqj.supabase.co/rest/v1/providers
+Source: configured via OPENDIRECTORIES_BASE_URL environment variable.
 Coverage: 12M+ verified business records across 10 countries and 19 directories.
 US Directories: us-healthcare, us-nonprofits, us-carriers, us-schools.
 Provides: Legal Business Name, Phone, Website, Physical Address, City, State, Postcode,
@@ -16,8 +16,8 @@ from typing import List, Dict, Any, Optional
 from ..models.company import USCanonicalCompany, USAddress, USPhoneItem
 from ..models.source_record import SourceProvenanceRecord, RawSourcePayload
 
-# Open Regional Supabase REST Endpoints
-SUPABASE_URL = "https://oclajxwxyxorlfhahoqj.supabase.co/rest/v1/providers"
+# Configured externally via OPENDIRECTORIES_BASE_URL (no hardcoded third-party tenant URL)
+DEFAULT_BASE_URL_ENV = "OPENDIRECTORIES_BASE_URL"
 
 PUBLIC_FIELDS = (
     "id,name,slug,description,phone,website,"
@@ -54,13 +54,20 @@ class OpenDirectoriesClient:
         )
 
     def _get(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Execute GET query to Supabase REST API."""
+        """Execute GET query against configured OpenDirectories REST API."""
+        base_url = (os.getenv(DEFAULT_BASE_URL_ENV) or "").strip()
+        if not base_url:
+            raise RuntimeError("OPENDIRECTORIES_BASE_URL is not configured")
         key = os.getenv("OPENDIRECTORIES_API_KEY")
         if not key:
             raise RuntimeError("OpenDirectories credential is not configured")
+        from packages.infrastructure.ssrf import is_safe_url
+        safe, reason = is_safe_url(base_url, check_dns=True)
+        if not safe:
+            raise RuntimeError(f"SSRF blocked OpenDirectories base URL: {reason}")
         time.sleep(self.delay)
         response = self.session.get(
-            SUPABASE_URL,
+            base_url,
             params=params,
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=15,
@@ -81,22 +88,37 @@ class OpenDirectoriesClient:
         max_records: int = 200,
     ) -> List[RawSourcePayload]:
         """
-        Fetches businesses from OpenDirectories Supabase REST endpoint.
+        Fetches businesses from configured OpenDirectories REST endpoint with
+        directory filtering and offset pagination.
         """
-        params: Dict[str, str] = {
-            "select": PUBLIC_FIELDS,
-            "limit": str(min(100, max_records)),
-            "order": "quality_score.desc.nullslast",
-            "country": "eq.US",
-        }
-        if state:
-            params["state"] = f"eq.{state.upper()}"
-        if suburb:
-            params["suburb"] = f"ilike.%{suburb}%"
-        if query:
-            params["name"] = f"ilike.%{query}%"
+        items: List[Dict[str, Any]] = []
+        offset = 0
+        page_size = min(100, max(1, max_records))
+        while len(items) < max_records:
+            params: Dict[str, str] = {
+                "select": PUBLIC_FIELDS,
+                "limit": str(min(page_size, max_records - len(items))),
+                "offset": str(offset),
+                "order": "quality_score.desc.nullslast",
+                "country": "eq.US",
+            }
+            if directory:
+                params["directory"] = f"eq.{directory.strip()}"
+            if state:
+                params["state"] = f"eq.{state.upper()}"
+            if suburb:
+                params["suburb"] = f"ilike.%{suburb}%"
+            if query:
+                params["name"] = f"ilike.%{query}%"
 
-        items = self._get(params)
+            page = self._get(params)
+            if not page:
+                break
+            items.extend(page)
+            if len(page) < page_size:
+                break
+            offset += len(page)
+
         now = datetime.now(timezone.utc).isoformat()
 
         payloads = []

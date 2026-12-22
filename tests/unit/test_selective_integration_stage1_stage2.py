@@ -279,4 +279,28 @@ def test_runtime_call_graph_wiring_verified() -> None:
     assert "ollama:" in compose_src
 
 
+def test_wp1_opendata_worker_opendirs_and_federal_writer() -> None:
+    worker_src = (
+        REPO_ROOT / "packages" / "temporal" / "workers" / "worker_registry.py"
+    ).read_text(encoding="utf-8")
+    assert "OpenDataIngestionWorkflow" in worker_src
+    assert "run_openfda_extraction_activity" in worker_src
+
+    writer_src = (
+        REPO_ROOT / "packages" / "scrapers" / "us_enrichment" / "storage" / "federal_postgres_writer.py"
+    ).read_text(encoding="utf-8")
+    assert "INSERT INTO businesses" not in writer_src
+    assert "INSERT INTO people" not in writer_src
+    assert "upsert_staging_record(" in writer_src
+
+    od_src = (
+        REPO_ROOT / "packages" / "scrapers" / "us_enrichment" / "connectors" / "opendirectories_client.py"
+    ).read_text(encoding="utf-8")
+    assert "oclajxwxyxorlfhahoqj.supabase.co" not in od_src
+    assert "OPENDIRECTORIES_BASE_URL" in od_src
+    assert "is_safe_url(" in od_src
+    assert '"directory"' in od_src
+
+
+
 
