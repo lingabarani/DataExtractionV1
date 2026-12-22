@@ -10,16 +10,16 @@ ROOT = Path(__file__).resolve().parents[2]
 TARGET_ROOTS = {
     "apps": ROOT / "apps",
     "services": ROOT / "services",
-    "orchestration": ROOT / "orchestration",
+    "temporal": ROOT / "packages" / "temporal",
     "workers": ROOT / "workers",
 }
 
 
 def test_target_layers_do_not_import_downstream_layers():
     forbidden = {
-        "services": ("apps", "orchestration"),
+        "services": ("apps", "packages.temporal"),
         "workers": ("apps",),
-        "orchestration": ("apps",),
+        "temporal": ("apps",),
     }
     violations = []
     for layer, root in TARGET_ROOTS.items():

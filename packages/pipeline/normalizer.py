@@ -189,7 +189,9 @@ def _as_json(value):
 
 def _normalize_company_internal_json(raw: dict) -> dict:
     """Maps our own us_companies.json format."""
-    addr = raw.get('address') or {}
+    raw_addr = raw.get('address')
+    addr = raw_addr if isinstance(raw_addr, dict) else {}
+    addr_str = raw_addr if isinstance(raw_addr, str) else None
     phones = raw.get('phones') or []
     emails = raw.get('emails') or []
 
@@ -663,7 +665,9 @@ def _normalize_company_registry_merged(raw: dict) -> dict:
     This normalizer applies legal suffix cleaning, domain extraction, and
     standard field coercion without overwriting existing valid data.
     """
-    addr = raw.get('address') or {}
+    raw_addr = raw.get('address')
+    addr = raw_addr if isinstance(raw_addr, dict) else {}
+    addr_str = raw_addr if isinstance(raw_addr, str) else None
     name = _clean(
         raw.get('name')
         or raw.get('legal_name')
@@ -701,7 +705,7 @@ def _normalize_company_registry_merged(raw: dict) -> dict:
         'cage_code':              _clean(raw.get('cage_code')),
         'uei':                    _clean(raw.get('uei')),
         'state_of_incorporation': _clean(raw.get('state_of_incorporation')),
-        'street':                 _clean(raw.get('street') or addr.get('street')),
+        'street':                 _clean(raw.get('street') or addr.get('street') or addr_str),
         'city':                   _clean(raw.get('city') or addr.get('city')),
         'state':                  _clean(raw.get('state') or addr.get('state')),
         'state_code':             _clean(raw.get('state_code') or addr.get('state_code')),

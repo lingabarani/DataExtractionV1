@@ -72,3 +72,18 @@ def test_block_signal_and_source_registry_guard():
     assert is_safe_url("http://127.0.0.1:8000", check_dns=False)[0] is False
     with pytest.raises(SourceNotEnabledError):
         GMapsScraper().scrape(region="US-CA", vertical="healthcare", limit=1, dry_run=False)
+
+
+def test_registry_merged_normalizer_handles_string_address():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("_pn_audit", "packages/pipeline/normalizer.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod.normalize_company(
+        {"id": "gmaps_1", "name": "Acme Clinic LLC", "address": "123 Main St, Austin, TX"},
+        source="REGISTRY_MERGED",
+    )
+    assert out["street"] == "123 Main St, Austin, TX"
+    assert out["normalized_name"] == "ACME CLINIC"
