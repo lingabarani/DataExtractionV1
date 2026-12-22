@@ -26,8 +26,8 @@ class ScraperConfig(BaseSettings):
     max_reviews_per_place: int = 100
     download_photos: bool = True
     photo_max_width: int = 800
-    # ---------- Identity rotation (anti-block) ----------
-    rotate_identity_on_block: bool = True  # Auto-rotate UA/cookie/proxy on CAPTCHA/429
+    # ---------- Compliance-first block handling (no identity rotation) ----------
+    rotate_identity_on_block: bool = False  # Halt cleanly on CAPTCHA/429/503
     user_agent: str = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"

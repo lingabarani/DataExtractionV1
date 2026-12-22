@@ -239,16 +239,26 @@ async def run_website_verification_activity(
                     hop_safe, hop_reason = is_safe_url(cur_url, check_dns=True)
                     if not hop_safe:
                         raise httpx.RequestError(f"SSRF blocked redirect target: {hop_reason}")
-                    resp = await client.get(cur_url, headers={"User-Agent": "Mozilla/5.0 (compatible; DataExtractionBot/2.0)"})
-                    if resp.status_code in (301, 302, 303, 307, 308):
-                        loc = resp.headers.get("location")
-                        if not loc:
-                            break
-                        redirects.append({"url": str(resp.url), "status": resp.status_code})
-                        from urllib.parse import urljoin
-                        cur_url = urljoin(str(resp.url), loc)
-                        continue
-                    break
+                    async with client.stream(
+                        "GET",
+                        cur_url,
+                        headers={"User-Agent": "Mozilla/5.0 (compatible; DataExtractionBot/2.0)"},
+                    ) as resp:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            loc = resp.headers.get("location")
+                            if not loc:
+                                break
+                            redirects.append({"url": str(resp.url), "status": resp.status_code})
+                            from urllib.parse import urljoin
+                            cur_url = urljoin(str(resp.url), loc)
+                            continue
+                        # Read bounded preview only (avoid unbounded memory buffering on verification)
+                        read_bytes = 0
+                        async for chunk in resp.aiter_bytes():
+                            read_bytes += len(chunk)
+                            if read_bytes >= 65_536:
+                                break
+                        break
                 if resp is None:
                     raise httpx.RequestError("No HTTP response received")
                 resp_time_ms = int((time.time() - t0) * 1000)

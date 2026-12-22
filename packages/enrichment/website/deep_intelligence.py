@@ -113,20 +113,42 @@ def crawl_live_website(domain: str, timeout: float = 5.0) -> Tuple[Optional[str]
     clean_host = clean_domain(domain)
     if not clean_host or "example.com" in clean_host:
         return None, None
-    import urllib.request
+    from packages.infrastructure.ssrf import is_safe_url
+    import httpx
+    from urllib.parse import urljoin
+
     urls_to_try = [f"https://{clean_host}", f"http://{clean_host}"]
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 DataExtraction/2.0",
+        "User-Agent": "Mozilla/5.0 (compatible; DataExtractionBot/2.0)",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
     }
+    max_bytes = 500_000
     for u in urls_to_try:
         try:
-            req = urllib.request.Request(u, headers=req_headers)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                charset = resp.headers.get_content_charset() or "utf-8"
-                body = resp.read(500_000).decode(charset, errors="replace")
-                return body, u
+            cur_url = u
+            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+                for _hop in range(4):
+                    safe, reason = is_safe_url(cur_url, check_dns=True)
+                    if not safe:
+                        logger.warning("SSRF blocked live crawl for %s: %s", cur_url, reason)
+                        break
+                    with client.stream("GET", cur_url, headers=req_headers) as resp:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            loc = resp.headers.get("location")
+                            if not loc:
+                                break
+                            cur_url = urljoin(str(resp.url), loc)
+                            continue
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in resp.iter_bytes():
+                            total += len(chunk)
+                            chunks.append(chunk)
+                            if total >= max_bytes:
+                                break
+                        raw = b"".join(chunks)[:max_bytes]
+                        return raw.decode(resp.encoding or "utf-8", errors="replace"), str(resp.url)
         except Exception as exc:
             logger.debug("Live crawl skipped or unreachable for %s: %s", u, exc)
             continue
@@ -343,17 +365,8 @@ def get_place_reviews(
                         place_id = r[0]
 
             if not place_id:
-                # If still no specific place_id, query top recent verified reviews across master
-                cur.execute(
-                    """
-                    SELECT reviewer_name, rating, review_text, published_at, reaction_count,
-                           sentiment, praise, complaints, owner_response_text, relative_date
-                    FROM staging_dataextraction.place_reviews
-                    WHERE review_text IS NOT NULL AND rating >= 4
-                    ORDER BY published_at DESC NULLS LAST
-                    LIMIT 5
-                    """
-                )
+                # Grounding rule: never substitute unrelated reviews from another business.
+                return []
             else:
                 cur.execute(
                     """

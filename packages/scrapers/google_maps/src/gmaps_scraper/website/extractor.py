@@ -606,16 +606,17 @@ class ContactExtractor:
         pages = {base_url: PageResponse(url=base_url, status_code=200, html=html_content)}
         extracted = WebsiteExtractor.extract(business={"name": "", "website": base_url}, crawled_pages=pages)
         emails = [
-            c.get("value")
+            c.get("contact_value") or c.get("value")
             for c in extracted.get("contacts", [])
-            if c.get("type") == "email" and c.get("value")
+            if (c.get("contact_type") or c.get("type")) == "email"
+            and (c.get("contact_value") or c.get("value"))
         ]
         people = []
-        for l in extracted.get("leadership", []):
+        for l in extracted.get("leaders", extracted.get("leadership", [])):
             people.append({
                 "full_name": l.get("full_name"),
-                "title": l.get("role_raw") or l.get("role_standardized"),
-                "role": l.get("role_standardized"),
+                "title": l.get("title") or l.get("role_raw") or l.get("role_type") or l.get("role_standardized"),
+                "role": l.get("role_type") or l.get("role_standardized"),
                 "confidence": l.get("confidence"),
             })
         return {"emails": emails, "people": people, "raw": extracted}

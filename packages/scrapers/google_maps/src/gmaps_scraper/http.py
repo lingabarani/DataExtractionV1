@@ -9,46 +9,10 @@ import httpx
 
 logger = logging.getLogger("gmaps_scraper.http")
 
-# ---------------------------------------------------------------------------
-# Rotating User-Agent pool — realistic Chrome/Firefox/Edge browser strings
-# ---------------------------------------------------------------------------
-_UA_POOL: List[str] = [
-    # Chrome Windows
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.6312.86 Safari/537.36",
-    # Chrome macOS
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    # Firefox Windows
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
-    # Edge Windows
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.2478.80",
-]
-
-# ---------------------------------------------------------------------------
-# Rotating accept-language pool
-# ---------------------------------------------------------------------------
-_LANG_POOL: List[str] = [
-    "en-US,en;q=0.9",
-    "en-US,en;q=0.9,es;q=0.8",
-    "en-GB,en;q=0.9",
-    "en-US,en;q=0.8",
-    "en-CA,en;q=0.9,fr;q=0.7",
-]
-
-# ---------------------------------------------------------------------------
-# Rotating SOCS consent cookie pool (all consent to analytics/ads)
-# ---------------------------------------------------------------------------
-_SOCS_POOL: List[str] = [
-    "CAISHAgBEhJnd3NfMjAyNDA2MTAtMF9SQzEaAmVuIAEaBgiA_LyuBg",
-    "CAISHAgBEhJnd3NfMjAyNDA1MDEtMF9SQzEaAmVuIAEaBgiAiaqvBg",
-    "CAISHAgBEhJnd3NfMjAyNDA3MDEtMF9SQzEaAmVuIAEaBgiA_NmuBg",
-    "CAISHAgBEhJnd3NfMjAyNDA4MDEtMF9SQzEaAmVuIAEaBgiA_OauBg",
-]
+# Compliance-first policy: no UA/language/consent-cookie rotation pools.
+_UA_POOL: List[str] = []
+_LANG_POOL: List[str] = []
+_SOCS_POOL: List[str] = []
 
 # ---------------------------------------------------------------------------
 # Block-detection heuristics (canonical helper lives in .search)
@@ -151,11 +115,11 @@ class HttpClient:
         self.retired_closed_count = 0
         self._cooldown_until = 0.0
 
-        # Build first client
+        # Build first client (no spoofed SOCS consent cookies)
         self._clients.append(self._build_client(
             ua=user_agent,
             lang=accept_language,
-            socs=random.choice(_SOCS_POOL),
+            socs="",
             proxy=self._pick_proxy(),
         ))
 

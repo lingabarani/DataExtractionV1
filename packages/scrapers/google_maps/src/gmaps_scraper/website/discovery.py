@@ -44,11 +44,17 @@ class WebsiteDiscoverer:
         pb = build_search_pb(lat, lng, span_meters=20000, num_results=5)
         url = f"https://www.google.com/search?tbm=map&authuser=0&hl=en&gl={country_code}&pb={pb}&q={urllib.parse.quote(query_str)}"
 
+        from packages.infrastructure.ssrf import is_safe_url
+        safe, reason = is_safe_url(url, check_dns=True)
+        if not safe:
+            logger.warning("SSRF blocked website discovery request: %s", reason)
+            return None, "ssrf_blocked"
+
         client_provided = http_client is not None
         client = http_client or httpx.AsyncClient(
             headers={"User-Agent": self.user_agent, "Accept": "*/*"},
             timeout=10.0,
-            follow_redirects=True
+            follow_redirects=False,
         )
 
         try:

@@ -1,7 +1,30 @@
 import json
+import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 from .models import PlaceStub
 from .parser_state import strip_google_xssi_prefix, extract_app_initialization_state
+
+
+class GoogleMapsParseError(ValueError):
+    """Raised when Google Maps RPC payload cannot be parsed safely."""
+
+
+class BlockedAccessError(RuntimeError):
+    """Raised when Google returns a CAPTCHA / soft-block signal (non-retryable)."""
+
+
+def unwrap_google_redirect_url(raw_url: Optional[str]) -> Optional[str]:
+    """Unwraps Google `/url?q=...` redirect wrappers into the direct target URL."""
+    if not raw_url:
+        return None
+    text = str(raw_url).strip()
+    if text.startswith("/url?") or "google.com/url?" in text:
+        parsed = urllib.parse.urlparse(text)
+        qs = urllib.parse.parse_qs(parsed.query)
+        target = (qs.get("q") or qs.get("url") or [None])[0]
+        if target and str(target).startswith(("http://", "https://")):
+            return str(target).strip()
+    return text
 
 BLOCK_SIGNALS: Tuple[str, ...] = (
     "sorry/index",
@@ -35,6 +58,41 @@ def build_search_pb(
         pb += f"!8i{int(offset)}"
     pb += "!10b1"
     return pb
+
+def parse_search_rpc_strict(
+    raw_text: str,
+    *,
+    requested_count: int = 20,
+    final_url: Optional[str] = None,
+) -> Tuple[List[PlaceStub], str]:
+    """
+    Strict parser adapted from dev/roshan `search_rpc.py`:
+    - Raises `BlockedAccessError` on CAPTCHA / soft-block markers.
+    - Raises `GoogleMapsParseError` on malformed JSON.
+    - Returns `(stubs, pagination_status)` where status is one of:
+      `confirmed_end`, `has_more`, or `uncertain_boundary`.
+    """
+    signal = detect_block_signal(raw_text, final_url=final_url)
+    if signal:
+        raise BlockedAccessError(f"Google Maps access blocked (signal={signal!r})")
+
+    clean = strip_google_xssi_prefix(raw_text)
+    try:
+        data = json.loads(clean)
+    except Exception as exc:
+        raise GoogleMapsParseError(f"Malformed Google Maps RPC JSON: {exc}") from exc
+
+    stubs = extract_stubs_from_data(data)
+    for stub in stubs:
+        if stub.website:
+            stub.website = unwrap_google_redirect_url(stub.website)
+
+    if len(stubs) == 0:
+        return stubs, "confirmed_end"
+    if len(stubs) >= requested_count:
+        return stubs, "has_more"
+    return stubs, "uncertain_boundary"
+
 
 def parse_search_rpc_response(raw_text: str) -> List[PlaceStub]:
     """Parses place stubs from the search RPC response according to FIELD_MAP.md."""

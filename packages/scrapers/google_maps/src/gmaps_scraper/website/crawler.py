@@ -26,10 +26,11 @@ PRIORITY_KEYWORDS: List[str] = [
 ]
 
 class PageResponse:
-    def __init__(self, url: str, status_code: int, html: str):
+    def __init__(self, url: str, status_code: int, html: str, headers: Optional[Dict[str, str]] = None):
         self.url = url
         self.status_code = status_code
         self.html = html or ""
+        self.headers = dict(headers) if headers else {}
 
 class SafeWebsiteCrawler:
     """
