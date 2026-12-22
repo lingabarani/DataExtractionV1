@@ -303,8 +303,9 @@ class KnowledgeGraphIngestionBridge:
             sha256 = lake_res["payload_hash_sha256"]
         except LakehouseStorageError as l_err:
             outbox_queued = True
-            summary_payload = {"run_id": run_id, "count": len(records), "sample": records[:5]}
-            sha256 = hashlib.sha256(json.dumps(summary_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+            sha256 = hashlib.sha256(
+                json.dumps(records, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
             outbox_id = self.enqueue_pending_lakehouse_upload(
                 conn=conn,
                 observation_id=batch_obs_id,

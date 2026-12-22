@@ -320,22 +320,17 @@ class HttpClient:
                                 self.client.headers["Cookie"] = f"{cookie_name}={cookie_val}"
 
                     # -------------------------------------------------------
-                    # Block / CAPTCHA / 429 detection — rotate identity and back off outside semaphore
+                    # Block / CAPTCHA / 429 detection — compliance-first halt by default
                     # -------------------------------------------------------
                     if _is_blocked_response(resp):
-                        self.retry_count += 1
-                        if attempts >= self.max_retries:
-                            self.error_count += 1
-                            logger.error(
-                                f"Blocked by Google after {attempts} attempts. Giving up on this tile."
-                            )
-                            return resp
-
-                        retry_after = self._parse_retry_after(resp.headers.get("retry-after"))
-                        pending_sleep = retry_after if retry_after else (self.backoff_base ** attempts) + random.uniform(1.0, 3.0)
-                        self._cooldown_until = max(self._cooldown_until, time.monotonic() + min(10.0, pending_sleep * 0.5))
-                        await self._rotate_identity()
-                        logger.warning(f"Retrying after block in {pending_sleep:.1f}s (attempt {attempts}/{self.max_retries})")
+                        self.block_count += 1
+                        self.error_count += 1
+                        logger.error(
+                            "Access blocked/rate-limited (HTTP %s) on %s; halting immediately without identity rotation.",
+                            resp.status_code,
+                            url,
+                        )
+                        return resp
                     elif 400 <= resp.status_code < 500 and resp.status_code != 429:
                         # Fast-fail non-retryable 4xx client errors
                         return resp

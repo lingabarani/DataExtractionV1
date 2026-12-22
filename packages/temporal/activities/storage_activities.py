@@ -93,10 +93,17 @@ async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = 
         if conn:
             try:
                 rec_int_id = int(record_id)
-                if str(status).strip().upper() == "RESOLVED":
+                normalized_status = str(status).strip().upper()
+                if normalized_status == "RESOLVED":
                     updated = resolve_dead_letter(conn, rec_int_id, notes=notes or "Resolved via replay")
+                elif normalized_status == "DISCARDED":
+                    updated = discard_dead_letter(conn, rec_int_id, reason=notes or "Marked DISCARDED")
                 else:
-                    updated = discard_dead_letter(conn, rec_int_id, reason=notes or f"Marked {status}")
+                    # Preserve ESCALATED / unknown statuses without silently discarding records.
+                    activity.logger.warning(
+                        "DLQ record %s escalated (not discarded): %s", rec_int_id, notes or normalized_status
+                    )
+                    updated = False
             except (ValueError, TypeError):
                 updated = False
     except Exception as e:

@@ -104,8 +104,8 @@ class DLQReplayWorkflow:
 
         for record in records:
             record_id       = record.get("id", "")
-            activity_name   = record.get("source_activity", "")
-            payload         = record.get("payload", {})
+            activity_name   = record.get("source_activity") or record.get("source_name", "")
+            payload         = record.get("payload") if "payload" in record else record.get("raw_payload", {})
             retry_count     = record.get("retry_count", 0)
             task_queue      = TASK_QUEUE_MAP.get(activity_name, "federal-ingestion")
             activity_fn     = ACTIVITY_MAP.get(activity_name)

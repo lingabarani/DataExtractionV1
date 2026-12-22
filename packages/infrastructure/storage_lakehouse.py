@@ -168,8 +168,8 @@ class LakehouseObservationClient:
 
         ingested_at = datetime.now(timezone.utc)
 
-        if isinstance(raw_payload, dict):
-            payload_str = json.dumps(raw_payload, sort_keys=True)
+        if isinstance(raw_payload, (dict, list)):
+            payload_str = json.dumps(raw_payload, sort_keys=True, default=str)
             payload_bytes = payload_str.encode("utf-8")
         elif isinstance(raw_payload, str):
             payload_str = raw_payload
@@ -424,7 +424,8 @@ class LakehouseObservationClient:
             buf = io.BytesIO(data)
             table = pq.read_table(buf)
             pydict = table.to_pydict()
-            return {
+            row_count = len(pydict["source_name"])
+            first = {
                 "source_name": pydict["source_name"][0],
                 "source_record_id": pydict["source_record_id"][0],
                 "payload_text": pydict["payload_text"][0],
@@ -433,6 +434,21 @@ class LakehouseObservationClient:
                 "observed_at": pydict["observed_at"][0].isoformat() if pydict["observed_at"][0] else None,
                 "ingested_at": pydict["ingested_at"][0].isoformat() if pydict["ingested_at"][0] else None,
             }
+            if row_count > 1:
+                first["record_count"] = row_count
+                first["records"] = [
+                    {
+                        "source_name": pydict["source_name"][i],
+                        "source_record_id": pydict["source_record_id"][i],
+                        "payload_text": pydict["payload_text"][i],
+                        "payload_hash_sha256": pydict["payload_hash_sha256"][i],
+                        "metadata": json.loads(pydict["metadata_json"][i]),
+                        "observed_at": pydict["observed_at"][i].isoformat() if pydict["observed_at"][i] else None,
+                        "ingested_at": pydict["ingested_at"][i].isoformat() if pydict["ingested_at"][i] else None,
+                    }
+                    for i in range(row_count)
+                ]
+            return first
         elif key.endswith(".json.gz") or not PYARROW_AVAILABLE:
             decompressed = gzip.decompress(data)
             return json.loads(decompressed.decode("utf-8"))

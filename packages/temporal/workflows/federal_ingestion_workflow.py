@@ -138,7 +138,7 @@ class FederalIngestionWorkflow:
             try:
                 await workflow.execute_activity(
                     normalize_batch_activity,
-                    args=[{"source": source.upper(), "table": "federal_raw"}],
+                    args=[source.upper(), "staging_companies"],
                     task_queue="data-pipeline",
                     start_to_close_timeout=timedelta(hours=1),
                     retry_policy=FEDERAL_RETRY_POLICY,

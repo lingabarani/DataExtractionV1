@@ -122,7 +122,7 @@ class GMapsExtractionWorkflow:
                     GMapsRegionWorkflow.run,
                     args=[{"region": region, "category": category,
                            "tile_config": config.get("tile_config", {})}],
-                    id=f"gmaps-region-{region}-{category}-{batch_id[:8]}",
+                    id=f"gmaps-region-{region}-{category}-{batch_id}",
                     task_queue="gmaps-extraction",
                 )
                 child_handles.append((region, category, handle))
@@ -179,7 +179,7 @@ class GMapsExtractionWorkflow:
             budget = await workflow.execute_activity(
                 check_gmp_budget_activity,
                 args=[{}],
-                task_queue="storage-ops",
+                task_queue="gmaps-extraction",
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=RetryPolicy(maximum_attempts=1),
             )
