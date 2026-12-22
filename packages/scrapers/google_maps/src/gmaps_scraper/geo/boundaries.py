@@ -221,3 +221,123 @@ def get_region_composite_bbox(country_code: str, region_code: str) -> GeoBoundin
         max_lng=max_lng,
         part_name="composite"
     )
+
+
+# -----------------------------------------------------------------------------
+# Irregular State/Entity Polygons & Point-in-Polygon Clipping (Pure Python WGS84)
+# Selectively adapted from dev/roshan `geography.py` (no PostGIS dependency).
+# -----------------------------------------------------------------------------
+LonLat = Tuple[float, float]
+
+IRREGULAR_STATE_POLYGONS: Dict[Tuple[str, str], Tuple[Tuple[LonLat, ...], ...]] = {
+    ("US", "TX"): (
+        (
+            (-106.64, 31.78), (-103.06, 32.00), (-103.00, 36.50), (-100.00, 36.50),
+            (-100.00, 34.56), (-94.04, 33.55), (-93.51, 29.72), (-97.14, 25.84),
+            (-99.10, 26.40), (-102.30, 29.75), (-106.64, 31.78),
+        ),
+    ),
+    ("US", "CA"): (
+        (
+            (-124.41, 42.00), (-120.00, 42.00), (-120.00, 39.00), (-114.63, 35.00),
+            (-114.13, 32.72), (-117.12, 32.53), (-120.65, 34.45), (-122.51, 37.75),
+            (-124.21, 40.44), (-124.41, 42.00),
+        ),
+    ),
+    ("US", "FL"): (
+        (
+            (-87.63, 30.99), (-85.00, 31.00), (-82.00, 30.80), (-80.03, 27.00),
+            (-80.12, 25.12), (-81.10, 24.55), (-81.80, 26.20), (-82.75, 28.00),
+            (-84.30, 29.95), (-87.63, 30.28), (-87.63, 30.99),
+        ),
+    ),
+    ("US", "AK"): (
+        (
+            (-168.00, 54.50), (-166.00, 60.00), (-166.50, 68.90), (-156.50, 71.35),
+            (-141.00, 69.65), (-141.00, 60.30), (-130.00, 54.70), (-151.00, 59.00),
+            (-168.00, 54.50),
+        ),
+    ),
+    ("US", "MI"): (
+        ((-90.42, 46.50), (-84.30, 46.50), (-83.50, 45.80), (-87.80, 45.10), (-90.42, 46.50)),
+        ((-86.80, 45.75), (-83.40, 45.40), (-82.42, 43.00), (-83.45, 41.70), (-86.82, 41.76), (-86.80, 45.75)),
+    ),
+    ("MX", "BCN"): (
+        ((-117.12, 32.53), (-114.72, 32.72), (-112.80, 28.00), (-114.08, 28.00), (-117.12, 32.53)),
+    ),
+    ("MX", "YUC"): (
+        ((-90.40, 20.85), (-88.15, 21.60), (-87.53, 21.45), (-87.95, 19.55), (-89.90, 19.75), (-90.40, 20.85)),
+    ),
+}
+
+
+def _point_in_ring(lon: float, lat: float, ring: Tuple[LonLat, ...]) -> bool:
+    inside = False
+    n = len(ring)
+    if n < 3:
+        return False
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if ((yi > lat) != (yj > lat)) and (
+            lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi
+        ):
+            inside = not inside
+        j = i
+    return inside
+
+
+def point_in_region_boundary(country_code: str, region_code: str, lat: float, lon: float) -> bool:
+    """Returns True if (lat, lon) lies inside the region's irregular polygon (or bbox fallback)."""
+    cc = country_code.strip().upper()
+    rc = region_code.strip().upper()
+    polys = IRREGULAR_STATE_POLYGONS.get((cc, rc))
+    if polys:
+        return any(_point_in_ring(lon, lat, ring) for ring in polys)
+
+    boxes = get_region_bounding_boxes(cc, rc)
+    if not boxes:
+        return False
+    return any(b.min_lat <= lat <= b.max_lat and b.min_lng <= lon <= b.max_lng for b in boxes)
+
+
+def validate_tile_coverage(
+    country_code: str,
+    region_code: str,
+    tiles: List[Dict[str, float]],
+) -> Dict[str, float | int | bool]:
+    """
+    Validates how many sampled interior points of the region are covered by `tiles`.
+    Expects each tile dict to have `min_lat`, `max_lat`, `min_lng`, `max_lng`.
+    """
+    cc = country_code.strip().upper()
+    rc = region_code.strip().upper()
+    boxes = get_region_bounding_boxes(cc, rc)
+    if not boxes:
+        return {"sampled": 0, "covered": 0, "coverage_ratio": 0.0, "complete": False}
+
+    sampled = 0
+    covered = 0
+    for box in boxes:
+        for i in range(1, 6):
+            for j in range(1, 6):
+                lat = box.min_lat + (box.max_lat - box.min_lat) * (i / 6.0)
+                lng = box.min_lng + (box.max_lng - box.min_lng) * (j / 6.0)
+                if not point_in_region_boundary(cc, rc, lat, lng):
+                    continue
+                sampled += 1
+                if any(
+                    t["min_lat"] <= lat <= t["max_lat"] and t["min_lng"] <= lng <= t["max_lng"]
+                    for t in tiles
+                ):
+                    covered += 1
+
+    ratio = round(covered / sampled, 4) if sampled else 0.0
+    return {
+        "sampled": sampled,
+        "covered": covered,
+        "coverage_ratio": ratio,
+        "complete": (sampled > 0 and covered == sampled),
+    }
+

@@ -14,8 +14,8 @@
 |---|---|---|---|---|---|---|
 | WP1-01 | `OpenDataIngestionWorkflow` registration or retirement | `packages/temporal/workflows/open_data_ingestion_workflow.py` | `worker_registry.py` | Registered workflow + all 8 `open_data_activities` | `VERIFIED` | Unit test pass; live run pending |
 | WP1-02 | `federal_postgres_writer.py` canonical schema migration | `packages/scrapers/us_enrichment/storage/federal_postgres_writer.py` | `us_enrichment` | Routed through `upsert_staging_record()` with savepoints | `VERIFIED` | Zero `INSERT INTO businesses/people` |
-| WP1-03 | Irregular polygon clipping & US/MX coverage | `gmaps_scraper/geo/boundaries.py`, `tiling.py` | `PipelineOrchestrator` | Missing irregular polygons from Roshan `geography.py` | `NOT STARTED` | Evaluate port without hard PostGIS dep |
-| WP1-04 | `SEC full` ingestion fixes | `packages/scrapers/federal/fetch_sec_edgar.py` | `worker_registry` | `full` mode unused `form_types` / nonexistent `officers` | `IN PROGRESS` | Exact lines inspected |
+| WP1-03 | Irregular polygon clipping & US/MX coverage | `gmaps_scraper/geo/boundaries.py` | `validate_tile_coverage()` | Ported `IRREGULAR_STATE_POLYGONS` (TX/CA/FL/AK/MI/BCN/YUC), ray-casting & `validate_tile_coverage()` (pure Python WGS84) | `VERIFIED` | Unit test pass (Austin TX, CA ocean, MX BCN, full coverage ratio 1.0) |
+| WP1-04 | `SEC full` ingestion fixes | `packages/scrapers/federal/fetch_sec_edgar.py` | `worker_registry` | Wired `form_types` filter, removed nonexistent `data.get("officers")`, added honest `unavailable_fields` & `matched_forms` | `VERIFIED` | Unit test pass |
 | WP1-05 | `OpenDirs` connector fixes | `packages/scrapers/us_enrichment/connectors/opendirectories_client.py` | `us_enrichment` | Replaced hardcoded URL w/ `OPENDIRECTORIES_BASE_URL` + SSRF + `directory` filter + pagination | `VERIFIED` | Unit test pass |
 | WP1-06 | `openFDA` state filter fix | `us_enrichment/connectors/openfda_client.py` | `us_enrichment` | Fixed `establishment_type` -> `registration.state_code` | `VERIFIED` | Commit `b344cd0`, unit test pass |
 | WP1-07 | `USGS` city mapping fix | `us_enrichment/connectors/usgs_client.py` | `us_enrichment` | Fixed `siteProperty[0]` -> `cityName`/`city` | `VERIFIED` | Commit `b344cd0`, unit test pass |
@@ -28,7 +28,7 @@
 
 | ID | Requirement | Existing Implementation | Runtime Consumer | Gap / Defect | Status | Evidence / Notes |
 |---|---|---|---|---|---|---|
-| WP2-01 | `CommandHeader` API contract match | `orchestration_router.py` vs `apps/admin-portal` | Admin Portal `/orchestration` | Flat JSON vs nested TS types | `NOT STARTED` | Inspect both sides |
+| WP2-01 | `CommandHeader` API contract match | `orchestration_router.py` & `pipeline-panel.tsx` | Admin Portal `/orchestration` | Added nested `HeaderStatusResponse` fields (kept flat backward-compat keys); fixed fake `"ONLINE"` error fallback to `"OFFLINE"`/`connected: false` | `VERIFIED` | Unit test pass |
 | WP2-02 | Five zero-prop panels in `orchestration-command-center.tsx` | `apps/admin-portal` | Admin Portal | Rendered with zero props | `NOT STARTED` | Audit & wire or cleanly remove fake toasts |
 | WP2-03 | Source Registry UI & API connectivity | `packages/infrastructure/source_registry.py` | Admin Portal | Missing UI view | `NOT STARTED` | Check existing `/api/extraction` routes |
 

@@ -171,7 +171,15 @@ def _make_org_lead(cik: str, name: str, ticker: str, contact_info: dict, contact
     }
 
 
-def fetch_tickers(conn, cur, limit: int, dry_run: bool, mode: str = "tickers", stats: dict | None = None) -> int:
+def fetch_tickers(
+    conn,
+    cur,
+    limit: int,
+    dry_run: bool,
+    mode: str = "tickers",
+    stats: dict | None = None,
+    form_types: str | None = None,
+) -> int:
     """Download company_tickers.json (~10K public companies); optionally enrich via submissions in full mode."""
     print(f"  [*] Fetching SEC public company tickers (mode={mode})...")
     r = http_client.get(TICKERS_URL, headers=SEC_HEADERS, timeout=15)
@@ -194,7 +202,7 @@ def fetch_tickers(conn, cur, limit: int, dry_run: bool, mode: str = "tickers", s
             continue
 
         if enrich_submissions:
-            contact_info = _fetch_submission_contact(cik) or {}
+            contact_info = _fetch_submission_contact(cik, form_types=form_types) or {}
             time.sleep(0.11)  # SEC Fair Access <= 10 req/sec
         else:
             contact_info = {}
@@ -274,8 +282,8 @@ def fetch_tickers(conn, cur, limit: int, dry_run: bool, mode: str = "tickers", s
     return inserted
 
 
-def _fetch_submission_contact(cik: str) -> dict:
-    """Get company website, SIC, state and latest officers from EDGAR submissions."""
+def _fetch_submission_contact(cik: str, form_types: str | None = None) -> dict:
+    """Get company website, SIC, state, matching filings and honest unavailable_fields."""
     try:
         url = f"{SEC_BASE}/submissions/CIK{cik}.json"
         r   = http_client.get(url, headers=SEC_HEADERS, timeout=10)
@@ -290,23 +298,31 @@ def _fetch_submission_contact(cik: str) -> dict:
         phone     = biz_addr.get("phone","")
         sic       = str(data.get("sic", ""))
 
-        # Extract email from IR info if present
-        email = None
-        tickers = data.get("tickers", [])
+        allowed_forms = (
+            {f.strip().upper() for f in form_types.split(",") if f.strip()}
+            if form_types
+            else {"DEF 14A", "10-K", "8-K"}
+        )
 
-        # Get recent officers from filings
-        officers = []
-        recent   = data.get("filings", {}).get("recent", {})
-        forms    = recent.get("form", [])
+        # Collect matching recent filing metadata honestly (SEC submissions JSON does not include officers list)
+        recent = data.get("filings", {}).get("recent", {})
+        forms = recent.get("form", []) or []
+        dates = recent.get("filingDate", []) or []
+        accessions = recent.get("accessionNumber", []) or []
+        matched_forms = []
         for i, form in enumerate(forms):
-            if form in ("DEF 14A", "10-K", "8-K"):
-                # Officers are typically in 10-K or proxy statements
-                break
+            f_up = str(form).upper()
+            if f_up in allowed_forms:
+                matched_forms.append({
+                    "form": f_up,
+                    "filing_date": dates[i] if i < len(dates) else None,
+                    "accession": accessions[i] if i < len(accessions) else None,
+                })
+                if len(matched_forms) >= 5:
+                    break
 
-        # Use primaryDocument info if available
-        company_officers = data.get("officers", [])
-        if company_officers:
-            officers = company_officers[:3]
+        officers: list = []
+        unavailable_fields = ["officers", "email"]
 
         domain = None
         if website:
@@ -320,10 +336,12 @@ def _fetch_submission_contact(cik: str) -> dict:
             "website":    website,
             "domain":     domain,
             "phone":      phone,
-            "email":      email,
+            "email":      None,
             "sic":        sic,
             "state_code": state[:2].upper() if state else None,
             "officers":   officers,
+            "matched_forms": matched_forms,
+            "unavailable_fields": unavailable_fields,
             "address":    {
                 "street":     biz_addr.get("street1"),
                 "city":       biz_addr.get("city"),
@@ -357,7 +375,7 @@ def run(mode: str = "tickers", limit: int = 0, dry_run: bool = False, form_types
     inserted = 0
 
     try:
-        inserted = fetch_tickers(conn, cur, limit, dry_run, mode=mode, stats=stats)
+        inserted = fetch_tickers(conn, cur, limit, dry_run, mode=mode, stats=stats, form_types=form_types)
         if not dry_run and conn:
             cur.execute("SELECT COUNT(*) FROM staging_dataextraction.staging_companies WHERE source='SEC_EDGAR'")
             db_count = cur.fetchone()[0]

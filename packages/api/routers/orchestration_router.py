@@ -693,11 +693,54 @@ async def get_orchestration_header_status(
         last_run_ts = datetime.now(tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         last_run_dur = 0.0
 
+    now_iso = datetime.now(tz.utc).isoformat()
+    db_connected = bool(db_metrics.get("connected", True))
+    master_orgs = int(db_metrics.get("master_orgs", 0))
     return {
-        "platform_status": "ONLINE",
+        # Nested HeaderStatusResponse contract expected by apps/admin-portal CommandHeader
+        "status": "ONLINE" if db_connected else "DEGRADED",
+        "timestamp": now_iso,
+        "platform": {
+            "status": "ONLINE" if db_connected else "DEGRADED",
+            "latency_ms": 0,
+        },
+        "temporal": {
+            "status": "DURABLE" if temporal_online else "OFFLINE",
+            "endpoint": os.getenv("TEMPORAL_HOST", "localhost:7233"),
+            "active_workflows": active_wf,
+            "pending_workflows": 0,
+        },
+        "database": {
+            "status": "CONNECTED" if db_connected else "OFFLINE",
+            "master_records": master_orgs,
+            "ping_ms": 0,
+        },
+        "opensearch": {
+            "status": "UNKNOWN",
+            "synced_documents": int(db_metrics.get("opensearch_docs", 0)),
+        },
+        "onereach": {
+            "status": onereach_status,
+            "webhook_status": "ACTIVE" if onereach_delivered > 0 else "IDLE",
+        },
+        "telemetry": {
+            "active_workflows": active_wf,
+            "pending_workflows": 0,
+            "last_successful_run": (
+                {
+                    "workflow_id": str(last_saga.get("workflow_id", "")),
+                    "completed_at": last_run_ts,
+                    "duration_seconds": last_run_dur,
+                }
+                if last_saga
+                else None
+            ),
+        },
+        # Backward-compatible flat fields
+        "platform_status": "ONLINE" if db_connected else "DEGRADED",
         "temporal_status": "DURABLE" if temporal_online else "LOCAL_DEV",
-        "database_status": "CONNECTED",
-        "opensearch_status": "SYNCED",
+        "database_status": "CONNECTED" if db_connected else "OFFLINE",
+        "opensearch_status": "UNKNOWN",
         "onereach_status": onereach_status,
         "onereach_delivered": onereach_delivered,
         "active_workflows": active_wf,
@@ -705,7 +748,7 @@ async def get_orchestration_header_status(
         "last_successful_run": {
             "timestamp": last_run_ts,
             "duration_sec": last_run_dur,
-            "certified_records": db_metrics.get("master_orgs", 0),
+            "certified_records": master_orgs,
         },
         "engine": "TEMPORAL_DURABLE" if temporal_online else "DIRECT_ASYNC_DEV",
     }

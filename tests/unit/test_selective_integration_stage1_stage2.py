@@ -302,5 +302,47 @@ def test_wp1_opendata_worker_opendirs_and_federal_writer() -> None:
     assert '"directory"' in od_src
 
 
+def test_wp1_03_polygon_clipping_and_tile_coverage() -> None:
+    from packages.scrapers.google_maps.src.gmaps_scraper.geo.boundaries import (
+        get_region_bounding_boxes,
+        point_in_region_boundary,
+        validate_tile_coverage,
+    )
+
+    # Austin, TX is inside TX polygon; Pacific Ocean far west of CA is outside
+    assert point_in_region_boundary("US", "TX", 30.2672, -97.7431) is True
+    assert point_in_region_boundary("US", "CA", 34.0, -124.0) is False
+    # Tijuana / Baja California Norte polygon check
+    assert point_in_region_boundary("MX", "BCN", 31.8, -115.5) is True
+
+    tx_box = get_region_bounding_boxes("US", "TX")[0]
+    full_tile = [{"min_lat": tx_box.min_lat, "max_lat": tx_box.max_lat, "min_lng": tx_box.min_lng, "max_lng": tx_box.max_lng}]
+    res = validate_tile_coverage("US", "TX", full_tile)
+    assert res["sampled"] > 0
+    assert res["complete"] is True
+    assert res["coverage_ratio"] == 1.0
+
+
+def test_wp1_04_sec_full_form_types_and_honest_unavailable_fields() -> None:
+    src = (REPO_ROOT / "packages" / "scrapers" / "federal" / "fetch_sec_edgar.py").read_text(encoding="utf-8")
+    assert "def _fetch_submission_contact(cik: str, form_types: str | None = None)" in src
+    assert "unavailable_fields" in src
+    assert "matched_forms" in src
+    assert "data.get(\"officers\"" not in src
+
+
+def test_wp2_01_header_status_matches_admin_portal_contract() -> None:
+    src = (REPO_ROOT / "packages" / "api" / "routers" / "orchestration_router.py").read_text(encoding="utf-8")
+    for key in ('"platform":', '"temporal":', '"database":', '"opensearch":', '"onereach":', '"telemetry":'):
+        assert key in src
+    panel_src = (
+        REPO_ROOT / "apps" / "admin-portal" / "src" / "components" / "pipeline" / "pipeline-panel.tsx"
+    ).read_text(encoding="utf-8")
+    assert 'status: "OFFLINE"' in panel_src
+    assert 'connected: false' in panel_src
+
+
+
+
 
 

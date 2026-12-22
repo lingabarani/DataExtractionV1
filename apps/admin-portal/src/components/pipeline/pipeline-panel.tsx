@@ -314,17 +314,16 @@ export function PipelinePanel() {
       setHealth(data);
     } catch (err) {
       console.error("Failed to fetch pipeline health:", err);
-      // Fallback fallback state if server endpoint is initializing
       setHealth({
-        status: "ONLINE",
+        status: "OFFLINE",
         service: "DataExtraction Engine",
-        version: "2.1.0",
+        version: "unknown",
         database: {
-          connected: true,
-          pool_status: "ACTIVE",
-          ping_ms: 1.5,
-          pool_min: 2,
-          pool_max: 20,
+          connected: false,
+          pool_status: "UNAVAILABLE",
+          ping_ms: 0,
+          pool_min: 0,
+          pool_max: 0,
         },
       });
     } finally {
