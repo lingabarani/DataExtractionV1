@@ -37,6 +37,23 @@ def mask(value: str | None) -> str:
     return "****" + value[-4:]
 
 
+_PII_PATTERNS = [
+    re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),    # emails
+    re.compile(r"(?<!\w)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\w)"),  # US/CA phones
+    re.compile(r"(?<!\w)\+52[-.\s]?\d{2,3}[-.\s]?\d{3,4}[-.\s]?\d{4}(?!\w)"),       # MX phones
+]
+
+
+def redact_pii(text: str) -> str:
+    """Replace email addresses and US/MX phone numbers in `text` for safe logging."""
+    if not text:
+        return text
+    out = redact_text(text)
+    for pat in _PII_PATTERNS:
+        out = pat.sub("[PII_REDACTED]", out)
+    return out
+
+
 def redact_text(text: str) -> str:
     """Replace any credential-shaped substring in `text`."""
     if not text:

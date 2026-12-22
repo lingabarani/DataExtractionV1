@@ -452,10 +452,12 @@ class ConfigManager:
     QUEUE_EXECUTIVE = "executive-contact-queue"
     QUEUE_GOVERNANCE = "governance-quality-queue"
     QUEUE_SEARCH = "search-persistence-queue"
+    QUEUE_EMAIL_ENRICHMENT = "email-enrichment-queue"
+    QUEUE_WEBSITE_INTELLIGENCE = "website-intelligence-queue"
 
     def get_temporal_queues(self) -> Dict[str, str]:
         """
-        Retrieve standardized Temporal Task Queue mapping for all 6 agents.
+        Retrieve standardized Temporal Task Queue mapping for all 8 dedicated queues.
         Can be overridden via environment variables for custom deployment topologies.
         """
         return {
@@ -465,6 +467,8 @@ class ConfigManager:
             "agent_4_executive": self.get("QUEUE_EXECUTIVE", self.QUEUE_EXECUTIVE),
             "agent_5_governance": self.get("QUEUE_GOVERNANCE", self.QUEUE_GOVERNANCE),
             "agent_6_search": self.get("QUEUE_SEARCH", self.QUEUE_SEARCH),
+            "email_enrichment": self.get("QUEUE_EMAIL_ENRICHMENT", self.QUEUE_EMAIL_ENRICHMENT),
+            "website_intelligence": self.get("QUEUE_WEBSITE_INTELLIGENCE", self.QUEUE_WEBSITE_INTELLIGENCE),
         }
 
     # ── SEC EDGAR Compliance ──────────────────────────────────────────────────

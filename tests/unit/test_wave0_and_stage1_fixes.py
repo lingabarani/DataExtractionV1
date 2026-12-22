@@ -104,3 +104,99 @@ def test_s1_08_raw_observation_contract_schema() -> None:
         "raw_payload",
     }
     assert expected.issubset(required)
+
+
+def test_raw_observation_builder_and_validator() -> None:
+    from packages.infrastructure.raw_observation import build_raw_observation, validate_raw_observation
+
+    obs = build_raw_observation(
+        source_id="FDIC",
+        external_id="CERT-1234",
+        raw_payload={"name": "Example Bank", "cert": "1234"},
+        artifact_ref="s3://dataextraction-raw/fdic/cert-1234.parquet",
+        tenant_id="tenant-alpha",
+        entity_type="company",
+        run_id="run-001",
+    )
+    validate_raw_observation(obs)
+    assert obs["schema_version"] == "1.0.0"
+    assert len(obs["content_hash"]) == 64
+
+    bad = dict(obs)
+    bad["content_hash"] = "not-a-sha256"
+    with pytest.raises(ValueError, match="Invalid SHA-256"):
+        validate_raw_observation(bad)
+
+
+def test_config_manager_exposes_all_8_temporal_queues() -> None:
+    from packages.infrastructure.config_manager import config_manager
+
+    queues = config_manager.get_temporal_queues()
+    assert len(queues) == 8
+    assert queues["email_enrichment"] == "email-enrichment-queue"
+    assert queues["website_intelligence"] == "website-intelligence-queue"
+
+
+def test_log_redaction_scrubs_pii_and_secrets() -> None:
+    from packages.infrastructure.log_redaction import redact_pii
+
+    sample = "Contact alice@example.com or +1-415-555-0199 or +52 55 1234 5678 token=sk-1234567890abcdefghij"
+    out = redact_pii(sample)
+    assert "alice@example.com" not in out
+    assert "555-0199" not in out
+    assert "1234 5678" not in out
+    assert "[PII_REDACTED]" in out
+
+
+def test_dlq_stats_uses_total_without_key_error(monkeypatch) -> None:
+    from packages.infrastructure import dead_letter_queue as dlq
+
+    monkeypatch.setattr(
+        dlq,
+        "get_dead_letter_stats",
+        lambda _conn: {
+            "total": 3,
+            "pending": 2,
+            "resolved": 1,
+            "discarded": 0,
+            "by_source": [{"source": "FDIC", "total": 3, "pending": 2, "resolved": 1, "discarded": 0}],
+        },
+    )
+    stats = dlq.get_dlq_stats(conn=object())
+    assert stats["total_records"] == 3
+    assert stats["sources"] == {"FDIC": 3}
+
+
+def test_gmaps_orchestrator_references_p0_ledger_and_block_halt() -> None:
+    src = (
+        REPO_ROOT
+        / "packages"
+        / "scrapers"
+        / "google_maps"
+        / "src"
+        / "gmaps_scraper"
+        / "orchestrator.py"
+    ).read_text(encoding="utf-8")
+    assert "gmaps_p0_ledger.record_search_page" in src
+    assert "gmaps_p0_ledger.reserve_business" in src
+    assert "_is_blocked_response(resp)" in src
+
+
+def test_osm_workflow_no_8char_child_id_truncation() -> None:
+    src = (REPO_ROOT / "packages" / "temporal" / "workflows" / "osm_state_workflow.py").read_text(encoding="utf-8")
+    assert "workflow.info().workflow_id[:8]" not in src
+
+
+def test_staging_writer_dedup_and_person_id_guard() -> None:
+    src = (REPO_ROOT / "packages" / "infrastructure" / "staging_writer.py").read_text(encoding="utf-8")
+    assert "deduped_companies" in src
+    assert "deduped_people" in src
+    assert "raw_person_id" in src
+
+
+def test_fdic_preserves_plus_prefixed_phone_and_forwards_limit() -> None:
+    fdic_src = (REPO_ROOT / "packages" / "scrapers" / "federal" / "fetch_fdic.py").read_text(encoding="utf-8")
+    wrapper_src = (REPO_ROOT / "packages" / "scrapers" / "federal" / "fdic_scraper.py").read_text(encoding="utf-8")
+    assert 'if phone.startswith("+") and 10 <= len(digits) <= 15:' in fdic_src
+    assert "limit=limit" in wrapper_src
+

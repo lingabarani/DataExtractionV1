@@ -22,10 +22,10 @@ class FdicScraper(BaseScraper):
 
     def scrape(self, source: str = "both", limit: int = 0, dry_run: bool = False) -> Dict[str, Any]:
         """Executes FDIC bank institutions and branches extraction."""
-        return fetch_fdic.run(source=source, dry_run=dry_run) or {"status": "SUCCESS"}
+        return fetch_fdic.run(source=source, limit=limit, dry_run=dry_run) or {"status": "SUCCESS"}
 
 
-def run(source: str = "both", dry_run: bool = False) -> Dict[str, Any]:
+def run(source: str = "both", limit: int = 0, dry_run: bool = False) -> Dict[str, Any]:
     scraper = FdicScraper()
-    return scraper.scrape(source=source, dry_run=dry_run)
+    return scraper.scrape(source=source, limit=limit, dry_run=dry_run)
 

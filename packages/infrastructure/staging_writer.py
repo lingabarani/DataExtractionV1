@@ -93,7 +93,11 @@ def upsert_staging_record(cur, record: Dict[str, Any], source: str = "FEDERAL_SC
     title = record.get("title")
 
     if full_name or title or work_email:
-        person_id = str(record.get("id") or f"{comp_id}_person")
+        raw_person_id = record.get("person_id")
+        if raw_person_id and str(raw_person_id) != str(comp_id):
+            person_id = str(raw_person_id)
+        else:
+            person_id = f"{comp_id}_person"
         cur.execute(
             """
             INSERT INTO staging_dataextraction.staging_people (
@@ -215,6 +219,13 @@ def bulk_upsert_staging_records(
             ))
 
     if company_rows:
+        # Deduplicate by primary key `id` within the batch to prevent PostgreSQL
+        # "ON CONFLICT DO UPDATE command cannot affect row a second time".
+        deduped_companies = {}
+        for row in company_rows:
+            deduped_companies[row[0]] = row
+        company_rows = list(deduped_companies.values())
+
         company_sql = """
             INSERT INTO staging_dataextraction.staging_companies (
                 id, name, legal_name, website, domain, email, phone,
@@ -248,6 +259,11 @@ def bulk_upsert_staging_records(
         )
 
     if people_rows:
+        deduped_people = {}
+        for row in people_rows:
+            deduped_people[row[0]] = row
+        people_rows = list(deduped_people.values())
+
         people_sql = """
             INSERT INTO staging_dataextraction.staging_people (
                 id, company_id, first_name, last_name, full_name,

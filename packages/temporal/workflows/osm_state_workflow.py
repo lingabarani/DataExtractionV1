@@ -131,7 +131,7 @@ class OSMStateWorkflow:
                 handle = await workflow.start_child_workflow(
                     OSMSingleStateWorkflow.run,
                     args=[{"state": state, "scope": scope, "osm_config": osm_config}],
-                    id=f"osm-state-{state}-{workflow.info().workflow_id[:8]}",
+                    id=f"osm-state-{state}-{workflow.info().workflow_id}",
                     task_queue="osm-extraction",
                 )
                 handles.append((state, handle))

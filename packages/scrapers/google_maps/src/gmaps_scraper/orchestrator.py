@@ -1542,6 +1542,32 @@ class PipelineOrchestrator:
                             page_ok = True
                             tile_success = True
                             pages_fetched += 1
+                            # Record page-level pagination ledger & raw response SHA-256 (migration 028)
+                            try:
+                                from .p0_ledger import gmaps_p0_ledger
+                                from packages.infrastructure.db_connector import get_connection, release_connection
+                                pg_conn = get_connection()
+                                if pg_conn:
+                                    try:
+                                        gmaps_p0_ledger.record_search_page(
+                                            pg_conn,
+                                            run_id=str(eff_task_id),
+                                            tile_id=str(tile.tile_id),
+                                            category_id=str(category),
+                                            page_number=page_idx + 1,
+                                            raw_response=resp.text,
+                                            returned_count=len(page_stubs),
+                                            http_status=http_status,
+                                            offset_or_cursor=str(offset_val),
+                                            requested_count=20,
+                                            pagination_status="has_more" if len(page_stubs) >= 20 else "confirmed_end",
+                                            has_more=len(page_stubs) >= 20,
+                                        )
+                                        pg_conn.commit()
+                                    finally:
+                                        release_connection(pg_conn)
+                            except Exception as ledger_err:
+                                logger.debug("P0 search page ledger skipped for tile %s: %s", tile.tile_id, ledger_err)
                             break
                         except Exception as e:
                             last_err = str(e)
@@ -1592,6 +1618,34 @@ class PipelineOrchestrator:
             for stub in stubs:
                 if not stub.cid:
                     continue
+
+                # Atomic cross-worker budget & idempotent reservation (migration 028)
+                if getattr(self.config, "enforce_p0_ledger", False):
+                    try:
+                        from .p0_ledger import gmaps_p0_ledger
+                        from packages.infrastructure.db_connector import get_connection, release_connection
+                        pg_conn = get_connection()
+                        if pg_conn:
+                            try:
+                                reserved = gmaps_p0_ledger.reserve_business(
+                                    pg_conn,
+                                    run_id=str(eff_task_id),
+                                    country_code=country_code,
+                                    state_code=region.code,
+                                    category_id=str(category),
+                                    place_id=str(stub.place_id or stub.cid),
+                                    scope_key=f"{country_code.upper()}-{region.code.upper()}",
+                                    max_businesses=getattr(self.config, "collection_limit", None),
+                                    cid=str(stub.cid),
+                                )
+                                pg_conn.commit()
+                                if not reserved:
+                                    dup_in_tile += 1
+                                    continue
+                            finally:
+                                release_connection(pg_conn)
+                    except Exception as res_err:
+                        logger.warning("P0 business reservation failed for %s: %s", stub.cid, res_err)
 
                 raw_id = f"{eff_task_id}:{tile.tile_id}:{stub.cid}"
                 raw_dict = stub.model_dump()

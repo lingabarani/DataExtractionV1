@@ -99,10 +99,17 @@ def fetch_fdic(conn, cur, dry_run: bool, limit: int = 0, stats: dict | None = No
                 continue
 
             phone   = str(d.get("PHONE") or "").strip()
-            if phone and not phone.startswith("+"):
+            if phone:
                 import re
-                digits = re.sub(r"\D","",phone)
-                phone  = f"+1{digits}" if len(digits)==10 else None
+                digits = re.sub(r"\D", "", phone)
+                if phone.startswith("+") and 10 <= len(digits) <= 15:
+                    phone = f"+{digits}"
+                elif len(digits) == 10:
+                    phone = f"+1{digits}"
+                elif len(digits) == 11 and digits.startswith("1"):
+                    phone = f"+{digits}"
+                else:
+                    phone = None
             else:
                 phone = None
 

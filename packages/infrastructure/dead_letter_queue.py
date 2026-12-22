@@ -333,7 +333,11 @@ def get_dlq_stats(conn=None) -> Dict[str, Any]:
             "pending_count": raw_stats.get("pending", 0),
             "replayed_count": raw_stats.get("resolved", 0),
             "discarded_count": raw_stats.get("discarded", 0),
-            "sources": {item["source"]: item["count"] for item in raw_stats.get("by_source", []) if isinstance(item, dict) and "source" in item},
+            "sources": {
+                item["source"]: item.get("total", item.get("count", 0))
+                for item in raw_stats.get("by_source", [])
+                if isinstance(item, dict) and "source" in item
+            },
         }
     finally:
         if close_conn and conn:
