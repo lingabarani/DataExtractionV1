@@ -188,3 +188,69 @@ def test_stage2_ollama_client_supports_pydantic_json_schema() -> None:
     out = asyncio.run(client.generate_structured("summarize", response_model=CompanySummary))
     assert out == {"company_name": "Acme Corp", "industry": "SaaS"}
 
+
+def test_stage1_openfda_and_usgs_fixes() -> None:
+    openfda_src = (
+        REPO_ROOT / "packages" / "scrapers" / "us_enrichment" / "connectors" / "openfda_client.py"
+    ).read_text(encoding="utf-8")
+    usgs_src = (
+        REPO_ROOT / "packages" / "scrapers" / "us_enrichment" / "connectors" / "usgs_client.py"
+    ).read_text(encoding="utf-8")
+    assert 'registration.state_code:"' in openfda_src
+    assert 'establishment_type:"{state}"' not in openfda_src
+    assert 'site_props.get("cityName")' in usgs_src
+
+
+def test_stage1_gmaps_raw_store_writes_sha256_jsonl_and_blocks_traversal(tmp_path: Path) -> None:
+    from packages.scrapers.google_maps.src.gmaps_scraper.raw_store import GoogleMapsRawStore
+
+    store = GoogleMapsRawStore(base_dir=tmp_path)
+    path_str, digest = store.persist_raw_payload(
+        run_id="../escape-attempt",
+        section="search/pages",
+        external_id="tile-1",
+        payload={"places": []},
+    )
+    target = Path(path_str)
+    assert target.exists()
+    assert target.resolve().is_relative_to(store.root.resolve())
+    assert len(digest) == 64
+    envelope = json.loads(target.read_text(encoding="utf-8").strip())
+    assert envelope["payload_sha256"] == digest
+
+
+def test_stage2_query_generator_and_website_discoverer_searxng() -> None:
+    from services.discovery.src.dataextraction_discovery.adapters.search.query_generator import (
+        generate_discovery_queries,
+    )
+    from services.discovery.src.dataextraction_discovery.adapters.search.searxng_client import (
+        SearXNGClient,
+    )
+    from packages.scrapers.google_maps.src.gmaps_scraper.website.discovery import WebsiteDiscoverer
+
+    queries = generate_discovery_queries(
+        {"name": "Acme Robotics", "city": "Austin", "state_code": "TX", "category": "Manufacturing", "country_code": "US"}
+    )
+    assert len(queries) >= 2
+    assert "Acme Robotics" in queries[0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"results": [{"url": "https://acmerobotics.com", "title": "Acme Robotics", "engines": ["bing"]}]},
+        )
+
+    sx = SearXNGClient(base_url="http://searxng.local:8080", http_transport=httpx.MockTransport(handler))
+    discoverer = WebsiteDiscoverer(searxng_client=sx)
+    url, method = asyncio.run(discoverer.discover_candidate({"name": "Acme Robotics", "city": "Austin", "state_code": "TX"}))
+    assert url == "https://acmerobotics.com"
+    assert method == "searxng"
+
+
+def test_stage2_searxng_settings_hardened() -> None:
+    cfg_text = (REPO_ROOT / "infra" / "searxng" / "settings.yml").read_text(encoding="utf-8")
+    assert "limiter: true" in cfg_text
+    assert "dex-local-searxng-dev-secret-key" not in cfg_text
+    assert "secret_key:" not in cfg_text
+
+

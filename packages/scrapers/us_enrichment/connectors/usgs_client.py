@@ -65,11 +65,16 @@ class USGSClient:
             geo = source_info.get("geoLocation", {}).get("geogLocation", {})
 
             if site_id and site_name:
+                site_props = {
+                    p.get("name"): p.get("value")
+                    for p in (source_info.get("siteProperty") or [])
+                    if isinstance(p, dict) and p.get("name")
+                }
                 facilities.append({
                     "source": "usgs",
                     "company_id": f"usgs_site_{site_id}",
                     "name": site_name,
-                    "city": source_info.get("siteProperty", [{}])[0].get("value") if source_info.get("siteProperty") else None,
+                    "city": site_props.get("cityName") or site_props.get("city") or None,
                     "state_code": state_code.upper(),
                     "latitude": float(geo.get("latitude")) if geo.get("latitude") is not None else None,
                     "longitude": float(geo.get("longitude")) if geo.get("longitude") is not None else None,

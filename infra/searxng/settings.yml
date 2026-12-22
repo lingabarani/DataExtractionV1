@@ -1,0 +1,22 @@
+# Hardened local SearXNG configuration for DataExtraction Stage 2 discovery.
+# Secret key MUST be injected via SEARXNG_SECRET environment variable (no hardcoded secret).
+use_default_settings: true
+
+server:
+  bind_address: "0.0.0.0"
+  port: 8080
+  limiter: true
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - json
+    - html
+  default_lang: "en"
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 10.0
+  pool_connections: 50
+  pool_maxsize: 20

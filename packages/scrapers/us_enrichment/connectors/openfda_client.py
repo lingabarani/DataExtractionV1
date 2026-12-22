@@ -72,7 +72,7 @@ class OpenFDAClient:
         """
         search_query = "status_code:1"
         if state:
-            search_query += f' AND establishment_type:"{state}"'
+            search_query += f' AND registration.state_code:"{state.strip().upper()}"'
 
         raw = self.get_data("device/registrationlisting.json", params={"search": search_query, "limit": limit})
         records: List[Dict[str, Any]] = []

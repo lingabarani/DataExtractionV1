@@ -195,6 +195,26 @@ def test_migrations_027_028_029_and_p0_ledger(isolated_pg_db) -> None:
         max_businesses=2,
     ) is False
 
+    # Idempotent re-entry distinguishes already-reserved from budget-exhausted
+    assert ledger.reserve_business_idempotent(
+        conn,
+        run_id="run-int-1",
+        country_code="US",
+        state_code="CA",
+        category_id="restaurant",
+        place_id="ChIJ_A",
+        max_businesses=2,
+    ) == (True, True)
+    assert ledger.reserve_business_idempotent(
+        conn,
+        run_id="run-int-1",
+        country_code="US",
+        state_code="CA",
+        category_id="restaurant",
+        place_id="ChIJ_C",
+        max_businesses=2,
+    ) == (False, False)
+
     ledger.record_export_status(
         conn,
         run_id="run-int-1",

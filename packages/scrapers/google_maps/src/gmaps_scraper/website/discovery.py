@@ -1,20 +1,22 @@
 import asyncio
 import json
+import logging
 import urllib.parse
 from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from ..parser_state import strip_google_xssi_prefix
-from ..search import build_search_pb, parse_search_rpc_response
+from ..search import build_search_pb, unwrap_google_redirect_url
+
+logger = logging.getLogger("dataextraction.gmaps.website.discovery")
+
 
 class WebsiteDiscoverer:
-    """Discovers candidate official website URLs using existing project Google Maps RPC facilities."""
+    """Discovers candidate official website URLs via existing URL, SearXNG, or Google Maps RPC."""
 
-    def __init__(self, user_agent: Optional[str] = None):
-        self.user_agent = user_agent or (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-        )
+    def __init__(self, user_agent: Optional[str] = None, searxng_client: Optional[Any] = None):
+        self.user_agent = user_agent or "Mozilla/5.0 (compatible; DataExtractionBot/2.0)"
+        self._searxng_client = searxng_client
 
     async def discover_candidate(
         self,
@@ -23,12 +25,31 @@ class WebsiteDiscoverer:
     ) -> Tuple[Optional[str], str]:
         """
         Returns (candidate_url, discovery_method).
-        Rule 1: If an existing website is present, reuse it.
-        Rule 2: If missing, attempt discovery using Google Maps place search RPC with business name and address.
+        Rule 1: Reuse existing website if present and SSRF-safe.
+        Rule 2: If SearXNG client is configured, query dynamically from Stage 1 fields.
+        Rule 3: Fall back to Google Maps search RPC with SSRF & redirect safety.
         """
+        from packages.infrastructure.ssrf import is_safe_url
+
         existing_url = business.get("website")
         if existing_url and str(existing_url).strip():
-            return str(existing_url).strip(), "existing"
+            cleaned = unwrap_google_redirect_url(str(existing_url).strip())
+            if cleaned and is_safe_url(cleaned, check_dns=False)[0]:
+                return cleaned, "existing"
+
+        # Rule 2: SearXNG discovery (when configured / injected)
+        if self._searxng_client is not None and getattr(self._searxng_client, "configured", False):
+            try:
+                from services.discovery.src.dataextraction_discovery.adapters.search.query_generator import (
+                    generate_discovery_queries,
+                )
+                for q in generate_discovery_queries(business, max_queries=2):
+                    hits = await self._searxng_client.search(q, limit=5)
+                    for hit in hits:
+                        if hit.url and "linkedin.com" not in hit.url.lower():
+                            return hit.url, "searxng"
+            except Exception as sx_exc:
+                logger.warning("SearXNG discovery fallback error: %s", sx_exc)
 
         # Candidate missing from local place record -> query Google Maps search RPC
         name = business.get("name")
@@ -74,8 +95,8 @@ class WebsiteDiscoverer:
                                     p = entry[0]
 
                                 if p and len(p) > 7 and isinstance(p[7], list) and len(p[7]) > 0 and p[7][0]:
-                                    found_url = str(p[7][0]).strip()
-                                    if found_url.startswith("http://") or found_url.startswith("https://"):
+                                    found_url = unwrap_google_redirect_url(str(p[7][0]).strip())
+                                    if found_url and found_url.startswith(("http://", "https://")):
                                         return found_url, "gmaps_search_rpc"
                 except Exception:
                     pass

@@ -166,6 +166,53 @@ class GMapsP0Ledger:
             )
             return True
 
+    def reserve_business_idempotent(
+        self,
+        conn: Any,
+        *,
+        run_id: str,
+        country_code: str,
+        state_code: str,
+        category_id: str,
+        place_id: str,
+        scope_key: str = "global",
+        max_businesses: Optional[int] = None,
+        cid: Optional[str] = None,
+        worker_id: Optional[str] = None,
+    ) -> tuple[bool, bool]:
+        """
+        Idempotent reservation semantics adapted from dev/roshan:
+        Returns `(allowed, already_reserved)`:
+          - `(True, False)`  -> newly reserved within budget
+          - `(True, True)`   -> already reserved by this run (safe retry/resume)
+          - `(False, False)` -> rejected because run budget is exhausted
+        """
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM raw_dataextraction.gmaps_business_reservations
+                WHERE run_id = %s AND category_id = %s AND place_id = %s;
+                """,
+                (run_id, category_id, place_id),
+            )
+            if cur.fetchone() is not None:
+                return True, True
+
+        acquired = self.reserve_business(
+            conn,
+            run_id=run_id,
+            country_code=country_code,
+            state_code=state_code,
+            category_id=category_id,
+            place_id=place_id,
+            scope_key=scope_key,
+            max_businesses=max_businesses,
+            cid=cid,
+            worker_id=worker_id,
+        )
+        return acquired, False
+
     def record_export_status(
         self,
         conn: Any,
