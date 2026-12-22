@@ -34,12 +34,23 @@ class OsmScraper(BaseScraper):
         limit: int = 0,
         dry_run: bool = False,
     ) -> Dict[str, Any]:
-        """Runs OSM state POI collection."""
+        """Runs OSM state POI collection via the canonical OSMStateCollector."""
         collector = OSMStateCollector()
         target_states = states or ["Alabama"]
         results = {}
-        for state in target_states:
-            res = collector.collect_state(state=state, dry_run=dry_run)
+        for idx, state in enumerate(target_states, start=1):
+            if dry_run:
+                chunks = collector.generate_state_chunks(state_name=state, state_code=state[:2].upper(), field_names=fields)
+                results[state] = {"status": "DRY_RUN", "planned_chunks": len(chunks)}
+                continue
+            res = collector.process_state(
+                state_name=state,
+                state_code=state[:2].upper(),
+                target_fields=fields,
+                state_idx=idx,
+                total_states=len(target_states),
+                max_records=limit if limit and limit > 0 else None,
+            )
             results[state] = res
         return {"status": "SUCCESS", "states_collected": len(results), "results": results}
 

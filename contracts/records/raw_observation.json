@@ -1,20 +1,77 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://dataextraction.invalid/contracts/records/raw-observation/v1",
-  "title": "Source observation reference",
+  "$id": "https://dataextraction.internal/contracts/records/raw_observation.json",
+  "title": "Stage 1 Canonical Raw Observation",
+  "description": "Frozen Stage 1 immutable observation contract shared across all approved sources before Stage 2 enrichment and Stage 3 cross-source entity resolution.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["source_id", "external_id", "observation_hash", "artifact_ref", "collected_at", "source_policy_version"],
+  "required": [
+    "schema_version",
+    "tenant_id",
+    "source_id",
+    "external_id",
+    "content_hash",
+    "artifact_ref",
+    "source_policy_version",
+    "collected_at",
+    "raw_payload"
+  ],
   "properties": {
-    "source_id": {"type": "string", "minLength": 1, "maxLength": 128},
-    "external_id": {"type": "string", "minLength": 1, "maxLength": 512},
-    "observation_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "artifact_ref": {"type": "string", "minLength": 1, "maxLength": 1024},
-    "scope": {"type": "string", "minLength": 1, "maxLength": 128},
-    "collected_at": {"type": "string", "format": "date-time"},
-    "source_modified_at": {"type": ["string", "null"], "format": "date-time"},
-    "source_policy_version": {"type": "string", "minLength": 1, "maxLength": 128},
-    "locale": {"type": "string", "minLength": 2, "maxLength": 16},
-    "parser_version": {"type": "string", "minLength": 1, "maxLength": 128}
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "external_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "run_id": {
+      "type": ["string", "null"],
+      "maxLength": 128
+    },
+    "entity_type": {
+      "type": "string",
+      "enum": ["company", "location", "person", "filing", "poi", "batch"],
+      "default": "company"
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Canonical SHA-256 hex digest of raw response bytes."
+    },
+    "artifact_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "Immutable object storage URI (s3://, minio://, file://, or outbox://)."
+    },
+    "source_policy_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "source_url": {
+      "type": ["string", "null"],
+      "maxLength": 2048
+    },
+    "collected_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "raw_payload": {
+      "type": ["object", "array"],
+      "description": "Immutable source-native payload preserved without in-place enrichment mutations."
+    }
   }
 }

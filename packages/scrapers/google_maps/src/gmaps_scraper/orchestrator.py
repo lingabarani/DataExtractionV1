@@ -1518,6 +1518,26 @@ class PipelineOrchestrator:
                         try:
                             resp = await http_client.get(url)
                             http_status = resp.status_code
+                            from .http import _is_blocked_response
+                            if _is_blocked_response(resp):
+                                block_msg = f"Access blocked/rate-limited (HTTP {http_status}); halting tile without rotation"
+                                tile.status = "blocked"
+                                tile.last_error = block_msg
+                                await _save_tile_state(tile, {
+                                    "status": "blocked",
+                                    "attempts": tile.attempts,
+                                    "retry_count": tile.retry_count,
+                                    "last_error": block_msg,
+                                    "http_status": http_status,
+                                })
+                                self.emit_event("tile_blocked", {
+                                    "tile_id": tile.tile_id,
+                                    "task_id": eff_task_id,
+                                    "http_status": http_status,
+                                    "error": block_msg,
+                                })
+                                logger.error("[BLOCKED] Tile %s halted: %s", tile.tile_id, block_msg)
+                                return
                             page_stubs = parse_search_rpc_response(resp.text)
                             page_ok = True
                             tile_success = True

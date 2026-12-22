@@ -438,8 +438,7 @@ def _run_extraction_subprocess(
     """Executes OSM extraction as managed subprocess with full stdout/stderr capture."""
     script_path = _ENGINE_DIR / "src" / "osm_state_collector.py"
     if not script_path.exists():
-        # Fallback if engine directory layout is nested
-        script_path = _REPO_ROOT / "Open Map Extraction Engine" / "src" / "osm_state_collector.py"
+        script_path = _REPO_ROOT / "packages" / "scrapers" / "open_map" / "src" / "osm_state_collector.py"
 
     log_file = _LOGS_DIR / f"{task_id}.log"
     cmd = [sys.executable, str(script_path)]

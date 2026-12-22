@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 _CURRENT_DIR = Path(__file__).resolve().parent
 _BOTASAURUS_DIR = _CURRENT_DIR.parent
 _REPO_ROOT = _BOTASAURUS_DIR.parent
-_ENGINE_DIR = _REPO_ROOT / "Open Map Extraction Engine"
+_ENGINE_DIR = _CURRENT_DIR
 
 # Ensure path resolution
 if str(_BOTASAURUS_DIR) not in sys.path:
@@ -216,9 +216,13 @@ class OpenMapConnector:
             # Record source provenance
             log_data_source(
                 conn,
+                run_id=active_run_id,
                 source_name=self.SOURCE_NAME,
-                record_count=stats["inserted"] + stats["updated"],
-                status="COMPLETED"
+                source_type=self.SOURCE_KEY,
+                fetched=stats["total_raw"],
+                merged=stats["inserted"] + stats["updated"],
+                skipped=stats["skipped"],
+                status="DONE",
             )
 
             conn.commit()

@@ -358,7 +358,27 @@ Stage 1 is complete **only** when every gate below passes with verifiable eviden
 | Authorized Federal Connectors | **Partially Complete** | Real HTTP/ZIP works for FDIC/ProPublica/SAM/USASpending/SEC tickers/CMS; bypass `BaseScraper`, no raw SHA-256, SEC `full` & NCUA bugs, SAM key leak. |
 | US Enrichment & Mexico Connectors | **Incomplete / Contaminated** | File-only pipelines, legacy `businesses` writer, broken OpenDirs/openFDA/USGS, **7 synthetic MX connectors**, synthetic `enhanced_person_enrichment.py`. |
 | Google Maps & OpenStreetMap | **Partially Complete / Non-Compliant** | Real RPC & Overpass logic exists; broken wrappers, active UA/SOCS evasion, SQLite coupling, sequential OSM, duplicate modules, unauth `web/app.py`. |
-| SearXNG & V2 Discovery | **Scaffold Only (~10%)** | `services/discovery` is 36/40 1-line stubs; `searxng_client.py` unimplemented; no container. |
+| SearXNG & V2 Discovery | **Scaffold Only (~10%)** | `services/discovery/` has 36/40 1-line stubs including `searxng_client.py`; no SearXNG container. |
+
+---
+
+## 16. Implementation Progress Log (Branch `feature/data`, Post-`332ff8a`)
+
+| Commit | Gap IDs | Summary of Verified Changes | Status |
+|---|---|---|---|
+| `e0f4e76` | — | Committed `STAGE_1_IMPLEMENTATION_GAP_ANALYSIS.md` and `EXTERNAL_ROSHAN_REPO_COMPARISON.md` | **PASS** |
+| `dbbb996` | S1-01 | Added `027_partition_lifecycle_2027.sql` (2027–2028 + `DEFAULT` partitions for `observation_metadata` & `scraper_payloads`), extended `partition_manager.py` (with missing-table transaction-abort fix), scheduled `monthly-kg-partition-maintenance` in `config/schedules.yaml` | **PASS** (isolated PG 16; live `:5432` awaiting approval) |
+| `7c57545` | S1-02 | Removed `generate_directory_dataset` early returns from 7 MX connectors; guarded synthetic generators behind `DATAEXTRACTION_ALLOW_TEST_FIXTURES=true`; removed `EnhancedUSPersonEnrichmentEngine` & fake domain derivation from `mdm_golden_record_service.py`; removed fabricated `"Representante Legal"` & `.com/.mx` `VERIFIED` email claims in `mexico/pipeline/person_enrichment.py` | **PASS** |
+| `da33ba9` | S1-03 | Redacted `SAM_GOV_API_KEY[:20]` & blind `VERIFIED` email in `fetch_sam_gov.py`; fail-closed `Suppressor.load()` in `deep_place_writer.py`; removed hardcoded reviewer salt fallback; added `_enforce_search_ownership()` IDOR guard & non-admin `requested_by` filter in `discovery_router.py`; fixed `discovery_people` column & added `phone`, `master_dataextraction.contact_emails`, `staging_companies`, and `place_contacts` purge in `compliance_manager.py` | **PASS** |
+| `ee2eeca` | S1-04/05/06 | Fixed `gmaps_extraction_workflow.py` (`batch_id` collision, `check_gmp_budget` queue), `dlq_replay_workflow.py` (column fallback), `storage_activities.py` (stop discarding `ESCALATED`), `federal_ingestion_workflow.py` (`normalize_batch` args), `kg_ingestion_bridge.py` (full-payload SHA-256), `storage_lakehouse.py` (`list` JSON serialization & multi-row Parquet `records`), `gmaps_scraper/http.py` (compliance-first halt-on-block), synced `configuration/schedules.yaml` | **PARTIAL** (unregistered `OpenDataIngestionWorkflow` & `heartbeat_timeout` updates remain) |
+| `d3fa63a` | GMaps P0 | Added canonical `028_gmaps_p0_reliability.sql` (`gmaps_search_pages`, `gmaps_run_budgets`, `gmaps_business_reservations`, `gmaps_csv_export_ledger`) in `raw_dataextraction` (no Alembic, no parallel schema) | **PASS** (isolated PG 16) |
+| *(pending commit)* | S1-06/07/08 + P0 Ledger | Fixed `osm` aliases (`source_registry.py`), `GMapsScraper.scrape()`, `OsmScraper.scrape()`, `OpenMapConnector.ingest_records()` + `_ENGINE_DIR`, `map_extraction_router.py` path, `orchestrator.py` block check; added `p0_ledger.py` wired to migration `028`; populated `contracts/records/raw_observation.json`; added `029_stage1_idempotency_constraints.sql`; added `docs/database/LIVE_MIGRATION_PLAN_027_028_029.md`; added repo tests `test_wave0_and_stage1_fixes.py` & `test_stage1_migrations_isolated.py` | **PASS** (isolated PG 16 + unit/arch/DLQ) |
+
+### Remaining Genuine Blockers / Deferred Items
+- **Live `:5432` DB application of migrations `027`, `028`, `029`** — requires explicit owner approval + fresh `pg_dump` backup (`027` is urgent before `2027-01-01`).
+- **Previously persisted synthetic records in live DB** — read-only investigation & cleanup requires separate approval.
+- **MinIO/S3 live container verification** — MinIO container not currently running in local Docker stack.
+- **Remaining S1-09..S1-17 items** — `OpenDataIngestionWorkflow` registration/retirement, `federal_postgres_writer.py` migration off legacy `businesses`/`people`, Admin Portal `CommandHeader` & Source Registry UI (`S1-11`), SearXNG container & Stage 2 selective integration (post Stage 1 acceptance)./discovery` is 36/40 1-line stubs; `searxng_client.py` unimplemented; no container. |
 | Temporal Orchestration & DLQ | **Defective** | Core 8-queue topology works (FDIC E2E verified), but `FederalIngestion`, `OpenDataIngestion`, `GMapsExtraction` budget, and `DLQReplay` are broken. |
 | Raw Artifact / Lakehouse Storage | **Defective** | `s3_client.py` stub, `LocalEvidenceRepository` unused, outbox SHA mismatch + replay corruption + read truncation. |
 | DB Schema & Observation Contract | **At Risk** | `2027-01-01` partition cliff, missing unique/idempotency/tenant constraints, mutable `raw_payload`, 2 normalizers, empty `contracts/`. |

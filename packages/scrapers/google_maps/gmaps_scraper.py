@@ -112,9 +112,14 @@ class GMapsScraper(BaseScraper):
         db.init_schema()
         orchestrator = PipelineOrchestrator.get_instance(db, cfg)
 
+        normalized_region = (
+            region.split("-", 1)[1].upper()
+            if region and "-" in region and region.split("-", 1)[0].upper() in ("US", "MX")
+            else (region.upper() if region else None)
+        )
         pipe_cfg = PipelineConfig(
-            country="US" if not region or "US" in region else ("MX" if "MX" in region else "both"),
-            regions=[region] if region else None,
+            country="US" if not region or "US" in region.upper() else ("MX" if "MX" in region.upper() else "both"),
+            regions=[normalized_region] if normalized_region else None,
             categories=[vertical] if vertical else None,
             collection_limit=limit if limit and limit > 0 else None,
             dry_run=dry_run,
@@ -135,16 +140,17 @@ class GMapsScraper(BaseScraper):
                     "approval_status": source_entry.approval_status if source_entry else "unregistered",
                     "region": region,
                     "vertical": vertical,
-                    "planned_tasks": plan.get("tasks_total", 0),
+                    "planned_tasks": plan.get("total_tasks", 0),
                     "duration_seconds": round(time.time() - start_time, 2),
                     "metrics": self.get_metrics(),
                 }
 
-            # Live execution
-            orchestrator.run_pipeline(pipe_cfg)
-            
+            # Live execution via canonical async PipelineOrchestrator.start()
+            import asyncio
+            asyncio.run(orchestrator.start(pipe_cfg))
+
             # Fetch deduplicated canonical places from engine buffer
-            canonical_records = db.get_places(limit=limit or 1000)
+            canonical_records = db.get_raw_places(limit=limit or 1000)
             collected_places = canonical_records
 
             # Direct PostgreSQL Persistence (OneExtraction central warehouse)
