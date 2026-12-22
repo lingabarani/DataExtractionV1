@@ -136,13 +136,6 @@ class PersonEnrichmentEngine:
                         "email": direct_email,
                         "source": s.source,
                     })
-                elif s.source in ("SUPPLIER_REGISTRY", "SIEM"):
-                    candidates.append({
-                        "name": f"Representante Legal ({company_name})",
-                        "title": "Representante Legal / Apoderado",
-                        "source": s.source,
-                        "phone": company.phone,
-                    })
 
         # Fast Mail Provider Identification
         mx_hosts = []
@@ -197,8 +190,8 @@ class PersonEnrichmentEngine:
                         perform_smtp_handshake=True,
                     )
                 else:
-                    email_status = "VERIFIED" if ".com" in work_email or ".mx" in work_email else "PROBABLE"
-                    confidence = 85
+                    email_status = "UNVERIFIED"
+                    confidence = 50
             elif domain and first_name:
                 # Generate standard corporate permutation
                 permutations = generate_email_permutations(first_name, last_name, domain)

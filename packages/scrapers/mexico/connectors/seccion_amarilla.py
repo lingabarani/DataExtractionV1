@@ -4,6 +4,7 @@ Ingests Mexican commercial businesses, retail and industrial distributors, coord
 """
 
 import json
+import os
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from .base import SourceConnector
@@ -36,38 +37,22 @@ class SeccionAmarillaConnector(SourceConnector):
         remote_url = self.config.raw_config.get("portal_url") or self.config.url or "https://www.seccionamarilla.com.mx/"
 
         fixture_data = []
-        if fixture_path.exists():
+        if os.getenv("DATAEXTRACTION_ALLOW_TEST_FIXTURES", "false").lower() == "true" and fixture_path.exists():
             with open(fixture_path, "r", encoding="utf-8") as f:
                 fixture_data = json.load(f)
 
-        for item in fixture_data[:target_limit]:
-            row_id = str(item.get("id") or len(raw_payloads) + 1)
-            raw_payloads.append(
-                RawSourcePayload(
-                    source="SECCION_AMARILLA",
-                    source_record_id=row_id,
-                    source_url=item.get("url_seccion_amarilla") or str(remote_url),
-                    raw_data=item,
-                    raw_hash=sha256_dict(item),
-                )
-            )
-
-        if len(raw_payloads) < target_limit:
-            from .mexico_directory_data import generate_directory_dataset
-            needed = target_limit - len(raw_payloads)
-            scaled_items = generate_directory_dataset("seccion_amarilla", needed, start_idx=len(raw_payloads) + 1)
-            for item in scaled_items:
+            for item in fixture_data[:target_limit]:
+                row_id = str(item.get("id") or len(raw_payloads) + 1)
                 raw_payloads.append(
                     RawSourcePayload(
                         source="SECCION_AMARILLA",
-                        source_record_id=str(item["id"]),
-                        source_url=item["source_url"],
+                        source_record_id=row_id,
+                        source_url=item.get("url_seccion_amarilla") or str(remote_url),
                         raw_data=item,
                         raw_hash=sha256_dict(item),
                     )
                 )
-
-        return raw_payloads
+            return raw_payloads
 
         if remote_url and str(remote_url).startswith("http"):
             try:

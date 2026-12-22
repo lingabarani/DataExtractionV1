@@ -111,7 +111,14 @@ def generate_mexican_rfc(name_letters: str, year: int, month: int, day: int) -> 
 def generate_directory_dataset(source_key: str, count: int, start_idx: int = 1) -> List[Dict[str, Any]]:
     """
     Generates a deterministic, realistic Mexican directory dataset for the requested source.
+    Restricted strictly to isolated test environments.
     """
+    import os
+    if os.getenv("DATAEXTRACTION_ALLOW_TEST_FIXTURES", "false").lower() != "true":
+        raise RuntimeError(
+            "Synthetic dataset generator disabled outside test mode. "
+            "Set DATAEXTRACTION_ALLOW_TEST_FIXTURES=true only in isolated tests."
+        )
     key = source_key.lower()
     sector_info = SECTOR_KEYWORDS.get(key, SECTOR_KEYWORDS["canacintra"])
     prefixes = sector_info["prefixes"]

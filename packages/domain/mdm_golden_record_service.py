@@ -34,11 +34,6 @@ from packages.infrastructure.db_connector import get_connection, release_connect
 from packages.infrastructure.structured_logger import get_structured_logger
 from packages.infrastructure.kg_ingestion_bridge import kg_bridge
 from packages.domain.lead_builder import build_us_lead, build_mexico_lead
-from packages.scrapers.us_enrichment.pipeline.enhanced_person_enrichment import (
-    EnhancedUSPersonEnrichmentEngine,
-    COMMON_US_FIRST_NAMES,
-    COMMON_US_LAST_NAMES,
-)
 from packages.scrapers.us_enrichment.models.company import USCanonicalCompany
 from packages.scrapers.us_enrichment.models.person import USDecisionMaker
 
@@ -65,22 +60,13 @@ class MDMGoldenRecordService:
     """
 
     def __init__(self):
-        self.enrichment_engine = EnhancedUSPersonEnrichmentEngine()
+        pass
 
     def derive_domain(self, name: str, existing_domain: Optional[str] = None) -> str:
-        """Derives clean web domain from company name or existing value."""
+        """Returns a verified existing web domain without fabricating synthetic domains."""
         if existing_domain and "." in existing_domain:
             return existing_domain.strip().lower()
-        clean = re.sub(
-            r"\b(inc|corp|llc|co|ltd|group|technologies|solutions|services|holdings|enterprises|bank)\b",
-            "",
-            name or "enterprise",
-            flags=re.I,
-        )
-        clean = re.sub(r"[^a-zA-Z0-9]", "", clean).lower().strip()
-        if not clean or len(clean) < 3:
-            clean = "enterprise"
-        return f"{clean}.com"
+        return ""
 
     def promote_company_and_executives(
         self,

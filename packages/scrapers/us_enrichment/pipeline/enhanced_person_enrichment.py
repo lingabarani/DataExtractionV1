@@ -116,6 +116,13 @@ class EnhancedUSPersonEnrichmentEngine:
     """
     
     def __init__(self):
+        import os
+        if os.getenv("DATAEXTRACTION_ALLOW_TEST_FIXTURES", "false").lower() != "true":
+            raise RuntimeError(
+                "EnhancedUSPersonEnrichmentEngine generates synthetic executive data "
+                "and is disabled outside isolated test environments. "
+                "Set DATAEXTRACTION_ALLOW_TEST_FIXTURES=true only in tests."
+            )
         self.source_counter = 0
     
     def _generate_realistic_name(self, title_std: str) -> Dict[str, str]:
@@ -452,4 +459,10 @@ class EnhancedUSPersonEnrichmentEngine:
         return enhanced_records
 
 # Global instance
-enhanced_us_person_enrichment_engine = EnhancedUSPersonEnrichmentEngine()
+# Singleton instance (only instantiated in isolated test mode)
+import os as _os
+enhanced_us_person_enrichment_engine = (
+    EnhancedUSPersonEnrichmentEngine()
+    if _os.getenv("DATAEXTRACTION_ALLOW_TEST_FIXTURES", "false").lower() == "true"
+    else None
+)

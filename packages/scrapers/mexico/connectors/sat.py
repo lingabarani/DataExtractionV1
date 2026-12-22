@@ -5,6 +5,7 @@ Specialized compliance source ingesting Art. 69 and 69-B published lists.
 
 import csv
 import io
+import os
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from .base import SourceConnector
@@ -33,7 +34,7 @@ class SatConnector(SourceConnector):
             fixture_path = settings.PROJECT_ROOT / "tests" / "mexico_b2b" / "fixtures" / "sample_sat.csv"
         remote_url = self.config.raw_config.get("resource_url") or self.config.url
 
-        if fixture_path.exists():
+        if os.getenv("DATAEXTRACTION_ALLOW_TEST_FIXTURES", "false").lower() == "true" and fixture_path.exists():
             with open(fixture_path, "r", encoding="utf-8-sig") as f:
                 reader = csv.DictReader(f)
                 for idx, row in enumerate(reader):
@@ -49,23 +50,7 @@ class SatConnector(SourceConnector):
                             raw_hash=sha256_dict(row),
                         )
                     )
-
-        if len(raw_payloads) < target_limit:
-            from .mexico_directory_data import generate_directory_dataset
-            needed = target_limit - len(raw_payloads)
-            scaled_items = generate_directory_dataset("sat", needed, start_idx=len(raw_payloads) + 1)
-            for item in scaled_items:
-                raw_payloads.append(
-                    RawSourcePayload(
-                        source="SAT",
-                        source_record_id=str(item["id"]),
-                        source_url=str(remote_url),
-                        raw_data=item,
-                        raw_hash=sha256_dict(item),
-                    )
-                )
-
-        return raw_payloads
+            return raw_payloads
 
         if remote_url and remote_url.startswith("http"):
             try:
