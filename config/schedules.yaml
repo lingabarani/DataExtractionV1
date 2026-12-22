@@ -77,3 +77,13 @@ schedules:
     cron: "*/15 * * * *"       # every 15 minutes
     input: {}                  # dry_run comes from PLANNER_DRY_RUN (defaults to true in .env.example)
     paused: false
+
+  monthly_partition_maintenance:
+    id: "monthly-kg-partition-maintenance"
+    workflow: "Agent6SearchSyncWorkflow"
+    task_queue: "search-persistence-queue"
+    cron: "0 1 1 * *"          # 1st of month, 1:00 AM UTC
+    input:
+      run_partitions: true
+      run_search_sync: false
+    paused: false
