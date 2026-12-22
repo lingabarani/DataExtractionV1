@@ -109,17 +109,32 @@ async def init_search(req: DiscoverySearchRequest,
                                        stream_url=f"/api/v1/discovery/search/{search_id}/stream")
 
 
+def _enforce_search_ownership(
+    session: Optional[Dict[str, Any]],
+    stored: Optional[Dict[str, Any]],
+    current_user: UserPrincipal,
+) -> None:
+    if current_user.is_admin:
+        return
+    owner = (session or {}).get("user") or (stored or {}).get("requested_by")
+    if owner and owner != current_user.email:
+        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
+    if not owner and session is None and stored is not None:
+        # Stored run without an owner column/value: restrict to admins to prevent IDOR.
+        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
+
+
 @router.get("/search/{search_id}/stream", summary="Stream discovery events (SSE)")
 async def stream_search(search_id: str, current_user: UserPrincipal = Depends(get_current_user)) -> StreamingResponse:
     search_id = _valid_uuid(search_id)
     session = _active_searches.get(search_id)
-    if session and session.get("user") and session["user"] != current_user.email and not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
+    _enforce_search_ownership(session, None, current_user)
 
     if session is None or session["status"] in ("completed", "error"):
         stored = (session or {}).get("answer") or await asyncio.to_thread(get_search_run, search_id)
         if not stored:
             raise HTTPException(status_code=404, detail="Search session not found")
+        _enforce_search_ownership(session, stored, current_user)
 
         async def replay() -> AsyncIterator[str]:
             yield f"event: answer\ndata: {json.dumps(stored, default=str)}\n\n"
@@ -158,12 +173,13 @@ async def stream_search(search_id: str, current_user: UserPrincipal = Depends(ge
 async def get_search_result(search_id: str, current_user: UserPrincipal = Depends(get_current_user)) -> Dict[str, Any]:
     search_id = _valid_uuid(search_id)
     session = _active_searches.get(search_id)
-    if session and session.get("user") and session["user"] != current_user.email and not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized to access this search session")
+    _enforce_search_ownership(session, None, current_user)
     if session and session.get("answer"):
         return {"search_id": search_id, "status": "completed", "query": session["query"], "answer": session["answer"]}
 
     stored = await asyncio.to_thread(get_search_run, search_id)
+    if stored:
+        _enforce_search_ownership(session, stored, current_user)
     if stored and (stored.get("cards") or stored.get("summary_markdown")):
         return {"search_id": search_id, "status": "completed", "query": stored.get("query"), "answer": stored}
 
@@ -190,8 +206,19 @@ async def list_search_history(limit: int = Query(20, ge=1, le=100),
         conn = get_connection()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT id::text, query, status, timings, started_at, finished_at "
-                            "FROM discovery_dataextraction.search_runs ORDER BY started_at DESC LIMIT %s", (limit,))
+                if current_user.is_admin:
+                    cur.execute(
+                        "SELECT id::text, query, status, timings, started_at, finished_at "
+                        "FROM discovery_dataextraction.search_runs ORDER BY started_at DESC LIMIT %s",
+                        (limit,),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT id::text, query, status, timings, started_at, finished_at "
+                        "FROM discovery_dataextraction.search_runs "
+                        "WHERE requested_by = %s ORDER BY started_at DESC LIMIT %s",
+                        (current_user.email, limit),
+                    )
                 return [{"id": r[0], "query": r[1], "status": r[2],
                          "timings": r[3] if isinstance(r[3], dict) else json.loads(r[3] or "{}"),
                          "started_at": r[4].isoformat() if r[4] else None,
@@ -301,10 +328,18 @@ async def get_person(person_id: str, current_user: UserPrincipal = Depends(get_c
     return found
 
 
-async def _do_export_search_results(search_id: str, format: str) -> StreamingResponse:
+async def _do_export_search_results(
+    search_id: str,
+    format: str,
+    current_user: UserPrincipal,
+) -> StreamingResponse:
     search_id = _valid_uuid(search_id)
     session = _active_searches.get(search_id)
-    run = (session or {}).get("answer") or await asyncio.to_thread(get_search_run, search_id)
+    _enforce_search_ownership(session, None, current_user)
+    stored = None if (session and session.get("answer")) else await asyncio.to_thread(get_search_run, search_id)
+    if stored:
+        _enforce_search_ownership(session, stored, current_user)
+    run = (session or {}).get("answer") or stored
     if not run:
         raise HTTPException(status_code=404, detail="Search run not found")
     cards = run.get("cards", [])
@@ -343,13 +378,13 @@ async def _do_export_search_results(search_id: str, format: str) -> StreamingRes
 @router.get("/search/{search_id}/export", summary="Export a finished search as CSV or JSONL (GET)", operation_id="export_search_results_get")
 async def export_search_results_get(search_id: str, format: str = Query("jsonl", pattern="^(csv|jsonl)$"),
                                     current_user: UserPrincipal = Depends(get_current_user)) -> StreamingResponse:
-    return await _do_export_search_results(search_id, format)
+    return await _do_export_search_results(search_id, format, current_user)
 
 
 @router.post("/search/{search_id}/export", summary="Export a finished search as CSV or JSONL (POST)", operation_id="export_search_results_post")
 async def export_search_results_post(search_id: str, format: str = Query("jsonl", pattern="^(csv|jsonl)$"),
                                      current_user: UserPrincipal = Depends(get_current_user)) -> StreamingResponse:
-    return await _do_export_search_results(search_id, format)
+    return await _do_export_search_results(search_id, format, current_user)
 
 
 @router.get("/sources/status", summary="Discovery source health (admin)")

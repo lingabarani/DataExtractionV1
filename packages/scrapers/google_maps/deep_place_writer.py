@@ -39,8 +39,10 @@ class Suppressor:
                 conn.rollback()
             except Exception:
                 pass
-            logger.warning("Suppression list unavailable (%s); continuing with an empty list", type(exc).__name__)
-            return cls(set())
+            logger.error("Suppression list unavailable (%s); failing closed", type(exc).__name__)
+            raise RuntimeError(
+                f"Fail-closed suppression check: kg_audit.suppression_lists unavailable ({type(exc).__name__})"
+            ) from exc
 
     def __call__(self, identifier: Optional[str]) -> bool:
         if not identifier or not self._hashes:

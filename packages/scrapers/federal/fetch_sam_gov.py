@@ -137,7 +137,7 @@ def _make_lead(entity: dict) -> dict | None:
 
     contact = validate_contact(
         email=email, phone=phone, country="US", skip_mx=True,
-        pre_verified_status="VERIFIED" if email else None,
+        pre_verified_status=None,
     )
 
     if poc_name:
@@ -209,7 +209,7 @@ def run(limit: int = 0, dry_run: bool = False, mode: str = "incremental"):
     print(f"{'='*60}")
     print(f"  DB      : {db_info()}")
     print(f"  Mode    : {mode}")
-    print(f"  Key     : {sam_api_key[:20]}..." if sam_api_key else "  Key     : NOT SET")
+    print(f"  Key     : {'CONFIGURED (redacted)' if sam_api_key else 'NOT SET'}")
     print(f"  Limit   : {limit or 'unlimited'}")
     print(f"  Dry run : {dry_run}")
     print(f"{'='*60}\n")

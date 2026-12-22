@@ -52,8 +52,12 @@ class GoogleMapsReviewScraper:
         self._get_conn = get_conn_fn
         self._release_conn = release_conn_fn
         self._mode = mode or os.getenv("REVIEWER_NAME_MODE", "hash").strip().lower()
-        salt = os.getenv("REVIEWER_HASH_SALT") or os.getenv("SECRETS_MASTER_KEY") or "default_dataextraction_reviewer_hash_salt"
-        self._key = salt.encode("utf-8") if self._mode == "hash" else None
+        salt = os.getenv("REVIEWER_HASH_SALT") or os.getenv("SECRETS_MASTER_KEY")
+        if self._mode == "hash" and not salt:
+            raise RuntimeError(
+                "REVIEWER_HASH_SALT or SECRETS_MASTER_KEY must be configured when REVIEWER_NAME_MODE='hash'"
+            )
+        self._key = salt.encode("utf-8") if (self._mode == "hash" and salt) else None
         self._page_size = page_size
         self._delay_range = delay_range
         self._suppressed = suppressed_fn or (lambda _v: False)

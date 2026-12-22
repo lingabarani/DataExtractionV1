@@ -222,13 +222,50 @@ class ComplianceManager:
                 _safe_exec(
                     "discovery_people",
                     f"SELECT COUNT(*) FROM discovery_dataextraction.people WHERE LOWER(email) = {ph}",
-                    f"UPDATE discovery_dataextraction.people SET email = '[SUPPRESSED_GDPR]', name = '[REDACTED_GDPR]' WHERE LOWER(email) = {ph}",
+                    f"UPDATE discovery_dataextraction.people SET email = '[SUPPRESSED_GDPR]', full_name = '[REDACTED_GDPR]' WHERE LOWER(email) = {ph}",
+                    (clean_id,),
+                )
+                _safe_exec(
+                    "master_contact_emails",
+                    f"SELECT COUNT(*) FROM master_dataextraction.contact_emails WHERE LOWER(email_address) = {ph}",
+                    f"UPDATE master_dataextraction.contact_emails SET email_address = '[SUPPRESSED_GDPR]' WHERE LOWER(email_address) = {ph}",
+                    (clean_id,),
+                )
+                _safe_exec(
+                    "staging_companies_email",
+                    f"SELECT COUNT(*) FROM staging_dataextraction.staging_companies WHERE LOWER(email) = {ph}",
+                    f"UPDATE staging_dataextraction.staging_companies SET email = '[SUPPRESSED_GDPR]' WHERE LOWER(email) = {ph}",
+                    (clean_id,),
+                )
+                _safe_exec(
+                    "place_contacts_email",
+                    f"SELECT COUNT(*) FROM staging_dataextraction.place_contacts WHERE LOWER(value) = {ph}",
+                    f"UPDATE staging_dataextraction.place_contacts SET value = '[SUPPRESSED_GDPR]' WHERE LOWER(value) = {ph}",
                     (clean_id,),
                 )
                 _safe_exec(
                     "mexico_leads",
                     f"SELECT COUNT(*) FROM public.mexico_leads WHERE LOWER(email) = {ph}",
                     f"UPDATE public.mexico_leads SET email = '[SUPPRESSED_GDPR]', full_name = '[REDACTED_GDPR]', phone = '[SUPPRESSED]', updated_at = NOW() WHERE LOWER(email) = {ph}",
+                    (clean_id,),
+                )
+            elif clean_type == "phone":
+                _safe_exec(
+                    "staging_companies_phone",
+                    f"SELECT COUNT(*) FROM staging_dataextraction.staging_companies WHERE LOWER(phone) = {ph}",
+                    f"UPDATE staging_dataextraction.staging_companies SET phone = '[SUPPRESSED_GDPR]' WHERE LOWER(phone) = {ph}",
+                    (clean_id,),
+                )
+                _safe_exec(
+                    "place_contacts_phone",
+                    f"SELECT COUNT(*) FROM staging_dataextraction.place_contacts WHERE LOWER(value) = {ph}",
+                    f"UPDATE staging_dataextraction.place_contacts SET value = '[SUPPRESSED_GDPR]' WHERE LOWER(value) = {ph}",
+                    (clean_id,),
+                )
+                _safe_exec(
+                    "mexico_leads_phone",
+                    f"SELECT COUNT(*) FROM public.mexico_leads WHERE LOWER(phone) = {ph}",
+                    f"UPDATE public.mexico_leads SET phone = '[SUPPRESSED]', updated_at = NOW() WHERE LOWER(phone) = {ph}",
                     (clean_id,),
                 )
             elif clean_type == "domain":
