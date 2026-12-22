@@ -35,9 +35,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 try:
     from packages.infrastructure.config_manager import config_manager
     from packages.infrastructure.db_connector import get_connection, release_connection, db_info
-    from packages.domain.contact_validator import validate_contact, lead_score_from_contact
+    from packages.pipeline.contact_validator import validate_contact, lead_score_from_contact
     from packages.infrastructure.http_client import get_http_client
-    from packages.domain.geo_validator import format_postal_code
+    from packages.pipeline.geo_validator import format_postal_code
 except ImportError:
     from config_manager import config_manager
     from db_connector import get_connection, release_connection, db_info

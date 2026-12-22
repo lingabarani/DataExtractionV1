@@ -30,7 +30,7 @@ from packages.domain.onereach_delivery_service import (
 from packages.infrastructure.config_manager import config_manager
 from packages.infrastructure.db_connector import get_connection, _release_connection
 from packages.infrastructure.structured_logger import get_structured_logger
-from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+from packages.infrastructure.ssrf import is_safe_url
 
 logger = get_structured_logger("api.delivery")
 

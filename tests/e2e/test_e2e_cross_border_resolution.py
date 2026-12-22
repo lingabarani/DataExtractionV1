@@ -30,7 +30,7 @@ for p in [
 
 from deduplicator import Deduplicator
 try:
-    from packages.domain.tax_validator import validate_ein, validate_rfc
+    from packages.pipeline.tax_validator import validate_ein, validate_rfc
 except ImportError:
     from tax_validator import validate_ein, validate_rfc
 from packages.scrapers.mexico.utils.rfc_utils import is_valid_rfc, get_rfc_type

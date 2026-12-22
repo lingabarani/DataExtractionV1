@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 try:
-    from packages.domain.contact_validator import (
+    from packages.pipeline.contact_validator import (
         validate_contact,
         lead_score_from_contact,
         contact_is_usable,
@@ -55,7 +55,7 @@ def _clean(value) -> Optional[str]:
 
 def _clean_domain(raw) -> Optional[str]:
     try:
-        from packages.domain.contact_validator import extract_registered_domain
+        from packages.pipeline.contact_validator import extract_registered_domain
     except ImportError:
         from contact_validator import extract_registered_domain
     return extract_registered_domain(raw)

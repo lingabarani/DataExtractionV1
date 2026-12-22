@@ -36,7 +36,7 @@ for p in [str(_REPO_ROOT), str(_REPO_ROOT / "packages"), str(_GMAPS_SRC)]:
         sys.path.insert(0, p)
 
 from packages.infrastructure.db_connector import get_connection, release_connection
-from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+from packages.infrastructure.ssrf import is_safe_url
 from packages.scrapers.google_maps.src.gmaps_scraper.website.crawler import SafeWebsiteCrawler, PageResponse
 from packages.scrapers.google_maps.src.gmaps_scraper.website.extractor import WebsiteExtractor
 from packages.scrapers.google_maps.services.taxonomy import ServiceTaxonomyClassifier

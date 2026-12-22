@@ -135,7 +135,7 @@ class OneReachDeliveryService:
         if not dry_run:
             if not secret:
                 raise ValueError("ONEREACH_WEBHOOK_SECRET must be configured before live dispatch")
-            from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+            from packages.infrastructure.ssrf import is_safe_url
             safe, reason = is_safe_url(target_url, check_dns=True)
             if not safe:
                 raise ValueError(f"Unsafe webhook target URL rejected: {reason}")

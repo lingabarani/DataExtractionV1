@@ -32,13 +32,13 @@ _SYMBOL_MAP = {
     "normalize_postal_code": ("packages.domain.validation", "normalize_postal_code"),
     "validate_coordinates": ("packages.domain.validation", "validate_coordinates"),
     # Deduplication
-    "Deduplicator": ("packages.domain.deduplication", "Deduplicator"),
-    "DedupResult": ("packages.domain.deduplication", "DedupResult"),
+    "Deduplicator": ("packages.pipeline.deduplicator", "Deduplicator"),
+    "DedupResult": ("packages.pipeline.deduplicator", "DedupResult"),
     # Splink Linkage
-    "SplinkIdentityLinker": ("packages.domain.splink_engine", "SplinkIdentityLinker"),
-    "SplinkEngine": ("packages.domain.splink_engine", "SplinkEngine"),
-    "splink_linker": ("packages.domain.splink_engine", "splink_linker"),
-    "splink_engine": ("packages.domain.splink_engine", "splink_engine"),
+    "SplinkIdentityLinker": ("packages.pipeline.splink_identity_linker", "SplinkIdentityLinker"),
+    "SplinkEngine": ("packages.pipeline.splink_identity_linker", "SplinkEngine"),
+    "splink_linker": ("packages.pipeline.splink_identity_linker", "splink_linker"),
+    "splink_engine": ("packages.pipeline.splink_identity_linker", "splink_engine"),
     # Lead Builder
     "build_us_lead": ("packages.domain.lead_builder", "build_us_lead"),
     "build_mexico_lead": ("packages.domain.lead_builder", "build_mexico_lead"),

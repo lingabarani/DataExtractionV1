@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 try:
     from packages.infrastructure.config_manager import config_manager
     from packages.infrastructure.db_connector import get_connection, release_connection, db_info
-    from packages.domain.contact_validator import validate_contact, lead_score_from_contact
+    from packages.pipeline.contact_validator import validate_contact, lead_score_from_contact
     from packages.infrastructure.http_client import http_client
 except ImportError:
     from config_manager import config_manager

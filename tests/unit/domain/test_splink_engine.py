@@ -14,7 +14,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from packages.domain.splink_engine import SplinkIdentityLinker
+from packages.pipeline.splink_identity_linker import SplinkIdentityLinker
 
 
 class TestSplinkEngine(unittest.TestCase):

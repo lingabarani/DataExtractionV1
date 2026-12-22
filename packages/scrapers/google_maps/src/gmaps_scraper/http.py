@@ -51,35 +51,23 @@ _SOCS_POOL: List[str] = [
 ]
 
 # ---------------------------------------------------------------------------
-# Block-detection heuristics
-# ---------------------------------------------------------------------------
-_BLOCK_SIGNALS = [
-    "sorry/index",          # Google CAPTCHA redirect
-    "recaptcha",
-    "unusual traffic",
-    "captcha",
-    "detected unusual",
-    "automated queries",
-    "sorry.google.com",
-    "/sorry?",
-]
+# Block-detection heuristics (canonical helper lives in .search)
+from .search import BLOCK_SIGNALS as _BLOCK_SIGNALS, detect_block_signal
+
 
 def _is_blocked_response(resp: httpx.Response) -> bool:
     """Returns True if Google is serving a CAPTCHA / block page."""
     if resp.status_code in (429, 503):
         return True
-    # Check URL redirect to CAPTCHA
-    url_str = str(resp.url).lower()
-    if any(sig in url_str for sig in _BLOCK_SIGNALS):
-        return True
-    # Check body (only first 2 KB to keep it fast)
     try:
-        body_preview = resp.text[:2048].lower()
-        if any(sig in body_preview for sig in _BLOCK_SIGNALS):
-            return True
+        body_preview = resp.text[:4096]
     except Exception:
-        pass
-    return False
+        body_preview = ""
+    if detect_block_signal(body_preview, final_url=str(resp.url)):
+        return True
+    low_url = str(resp.url).lower()
+    low_body = body_preview.lower()
+    return any(sig in low_url or sig in low_body for sig in ("captcha", "automated queries", "sorry.google.com", "/sorry?"))
 
 
 class HttpClient:

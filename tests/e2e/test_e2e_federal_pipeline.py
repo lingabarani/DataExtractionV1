@@ -35,7 +35,7 @@ except ImportError:
     from normalizer import normalize_company, normalize_person
 
 try:
-    from packages.domain.tax_validator import validate_ein
+    from packages.pipeline.tax_validator import validate_ein
 except ImportError:
     from tax_validator import validate_ein
 

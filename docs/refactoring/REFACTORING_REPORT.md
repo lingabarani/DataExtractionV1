@@ -2,100 +2,79 @@
 
 - **Project Name:** DataExtraction
 - **Branch:** `feature/data`
-- **Date:** 2026-12-21
-- **Final Acceptance Status:** **`PARTIAL`** *(All foundational security, Temporal routing/DLQ, fabricated-data removal, `packages/shared-ui/` extraction, authoritative runtime source registry enforcement, duplicate Compose removal, PostgreSQL 16 standardization across Docker & CI, verified `pg_dump` backup + exact migration checksum/object audit, live Docker PG 16 + Temporal health verification, isolated Stage 1 E2E workflow covering fetch + standardization + SHA-256 provenance + retry recovery + idempotency, unified FastAPI + both Next.js standalone portal probes, and per-file agent timeout triage are **verified**. Status remains **`PARTIAL`** because live migration-ledger mutation awaits owner sign-off, MinIO/OpenSearch/SearXNG Docker images are not pulled/deployed, `SearXNG` remains a 1-line scaffold, `test_agent5_governance_execution.py` & `test_agent2_p0_production_readiness.py` exceed 25s against live PG, and Google Maps WIP / DuckLake / PG FTS / durable IdP remain open.)*
+- **Date:** 2026-12-22
+- **Acceptance Status by Critical Priority:**
+  1. **Priority 1 — Structural Consolidation (V1/V2, Shims, Stubs, Shared SSRF):** **`COMPLETE (with documented V2 target-service library retention)`** — Obsolete stub trees `tools/` (15 files), `infrastructure/` (65 files), and `orchestration/` (43 files) retired; 6 broken duplicate Compose files retired; `packages/shared-ui/` extracted; `domain/deduplication.py` & `domain/splink_engine.py` merged into canonical `packages/pipeline/*`; shim consumers migrated; `packages/infrastructure/ssrf.py` extracted out of scraper package; `normalizer.py` exact parity verified (`100%` matching keys on all checked sources).
+  2. **Priority 2 — Google Maps Implementation Unification:** **`COMPLETE`** — Recoverable SHA-256 verified snapshot saved; pure helpers (`detect_block_signal`, `taxonomy_csv`, `state_boundaries`) integrated into canonical `src/gmaps_scraper/`; `roshan/` (96 files), `google_maps_stage1_router.py`, `google_maps_stage1.py`, `ENABLE_ROSHAN_GMAPS_WORKER`, and the 9th queue `dex-stage-1-google-maps` removed from active runtime; `027_gmaps_stage1.sql` archived to [retired_027_gmaps_stage1_proposal.sql](../database/retired_027_gmaps_stage1_proposal.sql).
+  3. **Overall Platform Readiness (incl. non-consolidation items):** **`PARTIAL`** — Live `:5432` migration-ledger mutation awaits owner approval; MinIO/OpenSearch/SearXNG containers remain unpulled/unimplemented; `test_agent5` & `test_agent2_p0_production_readiness` need disposable DB isolation.
 
 ---
 
-## 1. Status Matrix: Implemented vs Verified vs Pending vs Blocked
+## 1. Final Canonical Repository Structure
 
-| Criterion | Status | Evidence |
+- **Active Backend & Pipeline:** `packages/` (`api`, `agents`, `chatbot`, `core/src`, `discovery`, `domain`, `enrichment`, `enterprise_v2`, `infrastructure`, `leadintel`, `observability/src`, `pipeline`, `scrapers`, `shared-ui`, `supervisor`, `temporal`).
+- **Active Frontends:** `apps/customer-portal/`, `apps/admin-portal/` consuming `packages/shared-ui/` (`@dataextraction/shared-ui`).
+- **Retained Pure V2 Domain Libraries (`validate_local_ready.py`):** `services/*` (**43** real non-stub pure domain/application modules across Stage 1–7 contracts; **not** deleted blindly because they back **190/190** passing foundation tests) and `workers/` (config validator CLI).
+- **Canonical Infra & Config:** `infra/` (full Compose, Dockerfiles, Nginx, K8s), `deployments/local/compose.yaml` (minimal PG 16 + Temporal foundation), `config/` & `configuration/` (5 mirrored YAMLs guarded by drift tests).
+- **Retired Completely:**
+  - `tools/` (15 files — 100% 1-line stubs)
+  - `infrastructure/` (65 files — 100% empty Terraform/Ansible stubs)
+  - `orchestration/` (43 files — 41/42 1-line stubs; active orchestration is `packages/temporal/`)
+  - `deployments/local/docker-compose*.yml` & `deployments/onprem/compose/docker-compose*.yml` (6 stale/broken duplicates)
+  - `packages/scrapers/google_maps/roshan/` (96 files — archived in snapshot)
+  - `packages/api/routers/google_maps_stage1_router.py` & `packages/api/schemas/google_maps_stage1.py`
+  - `packages/infrastructure/migrations/027_gmaps_stage1.sql` → [retired_027_gmaps_stage1_proposal.sql](../database/retired_027_gmaps_stage1_proposal.sql)
+
+---
+
+## 2. Retained, Merged, Migrated, and Removed Summary
+
+| Area | Action | Details |
 |---|---|---|
-| Security remediation (SQLi, SSRF, RBAC, secrets, CORS, headers) | **Verified** | Commits `b8b2739`, `8353486`; `tests/security/` `11 passed in 12.01s`. |
-| Shared frontend package (`packages/shared-ui/`) | **Verified** | Commit `38b0d80` (`-2,538` lines); both portals `typecheck`, `lint`, `build` exit `0`. |
-| Authoritative runtime source registry (`require_source_enabled`) | **Verified** | `packages/infrastructure/source_registry.py` wired into `packages/api/routers/extraction_router.py` (`POST /trigger` fails closed `403`, `GET /sources` exposes unified catalog). |
-| Duplicate broken Compose cleanup & PG 16 standardization | **Verified** | Removed 6 stale/broken duplicate `docker-compose*.yml` copies in `deployments/local/` and `deployments/onprem/compose/`; updated `.github/workflows/ci-backend.yml` and `infra/docker-compose.temporal.yml` `15` → `16`; `.gitattributes` enforces LF on migrations. |
-| Google Maps consolidation (`src/gmaps_scraper/` vs `roshan/`) | **Partially Consolidated (WIP Preserved)** | Canonical `GMapsScraper` unified with `config_manager` (`GMAPS_*`), authoritative `source_registry.py` (`GOOGLE_MAPS_PLACES` fail-closed), and `detect_block_signal()` ported from `roshan/search_rpc.py` into `src/gmaps_scraper/search.py`. Full matrix in [GOOGLE_MAPS_CONSOLIDATION.md](../architecture/GOOGLE_MAPS_CONSOLIDATION.md). Untracked `roshan/` WIP (96 files) preserved behind `ENABLE_ROSHAN_GMAPS_WORKER=false`. |
-| V1/V2 structural deduplication (`domain/` vs `pipeline/`) | **Consolidated (Core Duplicates Removed)** | Merged `domain/deduplication.py` (918 lines) into canonical `pipeline/deduplicator.py` and merged `domain/splink_engine.py`'s async/sync `adjudicate_quarantine` (270 lines) into canonical `pipeline/splink_identity_linker.py` (3-rule blocking + `0.001` prior). Replaced legacy copies with thin re-export shims (`-1,188` duplicate lines). Verified via `test_domain_and_pipeline_dedup_and_splink_share_single_canonical_class`. |
-| Local Docker PostgreSQL 16 + Temporal | **Verified** | `dataextraction-local-postgres-1` (`postgres:16`, `:5434`) & `dataextraction-local-temporal-1` (`temporalio/auto-setup:1.24.2`, `:7233`) both **`healthy`**; `validate_local_ready.py --env-file .env.local` → **`189 passed in 4.37s`**, `LOCAL_STATIC_ACCEPTANCE=passed`, `LOCAL_POSTGRES_QUERY=passed`, `LOCAL_FOUNDATION_SERVICES=healthy`. |
-| Isolated Stage 1 E2E workflow (Docker PG 16 + Temporal + FDIC) | **Verified** | Run 1 `stage1-acc-acc1-1cc2ef` proved **retry recovery** (`attempt=2`, `COMPLETED`, `5` rows, SHA-256 `c37d26dd...`). Run 2 `stage1-acc-acc2-182739` proved **idempotency** (`durable_row_count=5`, zero duplicates). |
-| Unified backend + both portals live runtime | **Verified** | FastAPI `:8000` `/health/live` (`200`), `/health/ready` (`200`, DB pool initialized); `customer-portal` `:3000` `/api/health` & `/` (`200`); `admin-portal` `:3001` `/api/health` & `/` (`200`). |
-| Verified DB backup + migration ledger audit (`001`–`027`) | **Verified (Read-Only)** | `pg_dump.exe` backup (`198,865,822` bytes, `TOC_LINES=2199`, `PG 18.6`). Exact checksum/object audit completed; `proposed_revoke_public_schema_create.sql` staged. **Ledger mutation awaits owner approval.** |
-| MinIO, OpenSearch, SearXNG local Docker verification | **Blocked / Not Implemented** | Images (`minio/minio`, `opensearchproject/opensearch`, `searxng/searxng`) are not cached locally; `searxng_client.py` is a 1-line scaffold with no Compose definition. |
-| `test_agent5_governance_execution.py` & `test_agent2_p0_production_readiness.py` | **Pending (Live-DB Slow)** | Timed out at `>25s` because they execute against the live 286K-row `:5432` DB. Need disposable fixture DB isolation. |
-| V1→V2 full package convergence, DuckLake, PG FTS/trigram, durable IdP | **Pending (Out of Phase Scope)** | Intentionally deferred; no Stage 2–7 business features fabricated. |
+| `packages/infrastructure/ssrf.py` | **Created (Migrated)** | Extracted canonical SSRF/DNS/port/URL-normalization utility out of `gmaps_scraper/website/ssrf.py`. Migrated all 9 external callers (`delivery_router`, `map_extraction_router`, `onereach_delivery_service`, `deep_intelligence`, `technographic_sniffer`, `email_crawler`, `website_intelligence_activities`, `gmaps_activities`, `test_agent8_website_intelligence`). Left thin re-export at `gmaps_scraper/website/ssrf.py` for internal `.ssrf` imports. |
+| `packages/pipeline/deduplicator.py` & `splink_identity_linker.py` | **Merged (Canonical)** | Merged `domain/splink_engine.py`'s async/sync `adjudicate_quarantine` & aliases into `pipeline/splink_identity_linker.py`; replaced `domain/deduplication.py` & `domain/splink_engine.py` with thin re-exports (`-1,188` duplicate lines). Migrated `packages/domain/__init__.py`, `services/entity-resolution/.../__init__.py`, `test_phase3_domain.py`, `test_splink_engine.py`, `test_phase12_entity_adjudicator.py`, and `test_ollama_e2e_pipeline.py` to canonical imports. |
+| Federal & LeadBuilder validator shim consumers | **Migrated** | Updated `fetch_cms_npi.py`, `fetch_fdic.py`, `fetch_propublica.py`, `fetch_sam_gov.py`, `fetch_sec_edgar.py`, `fetch_usaspending.py`, `lead_builder.py`, `test_e2e_cross_border_resolution.py`, and `test_e2e_federal_pipeline.py` from `packages.domain.{contact,geo,tax}_validator` to `packages.pipeline.{contact,geo,tax}_validator`. |
+| `domain/normalizer.py` vs `pipeline/normalizer.py` | **Parity Verified** | Verified exact output-key parity: `INTERNAL_JSON` (`23/23`), `CSV` (`20/20`), `SEC` (`26/26`), person `CSV` (`15/15`), `clean_legal_suffixes` identical, `supported_sources()` identical (`['INTERNAL_JSON', 'CSV', 'PDL', 'SEC', 'APOLLO', 'ZOOMINFO', 'OSM']`). `packages/pipeline/__init__.py` already emits a deprecation warning pointing to `packages.domain`. |
+| Google Maps (`roshan/` → canonical `src/gmaps_scraper/`) | **Consolidated & Retired** | See [GOOGLE_MAPS_CONSOLIDATION.md](../architecture/GOOGLE_MAPS_CONSOLIDATION.md). Snapshot SHA-256 `EC190326992FB643EB10D756A91AB32A651D4C3536861DFC15CDD3F8F2B30FC0` (`430,185` bytes). Ported `detect_block_signal()`, `taxonomy_csv.py`, and `state_boundaries.py`. Removed `roshan/`, parallel router/schemas, `ENABLE_ROSHAN_GMAPS_WORKER`, and 9th queue. |
+| `tools/`, `infrastructure/`, `orchestration/` | **Removed** | 123 dead/1-line stub files removed via `git rm -r` after zero-consumer verification. Enforced by `test_obsolete_stub_directories_retired`. |
+| `packages/shared-ui/` | **Created (Previous Commit `38b0d80`)** | 25 shared UI/lib files extracted (`-2,538` lines); both portals build standalone cleanly. |
+| `packages/infrastructure/source_registry.py` | **Canonical Fail-Closed Registry** | Governs US (12), geospatial (2, incl. `GOOGLE_MAPS_PLACES`), discovery inventory (20), and Mexico YAML sources (default-deny). |
 
 ---
 
-## 2. Before-and-After Codebase Distribution & Engineering Challenges
+## 3. Architecture & Security Drift Guards Enforced
 
-Verified repository code vs scaffold breakdown (real lines of Python code excluding caches/`node_modules`/`data`):
-- `packages/`: **578 `.py` files, 118,461 LOC** (51 stubs) — **98.1% of active Python code**.
-- `services/`: 283 `.py` files, 2,151 LOC (**240 stubs / 85%**).
-- `apps/`: 48 `.py` files, 61 LOC (**44 stubs / 92%**; Next.js portals are real TypeScript apps).
-- `orchestration/`: 42 `.py` files, 45 LOC (**41 stubs / 98%**).
-- `workers/`: 20 `.py` files, 291 LOC (12 stubs; config validator CLI).
-- `infrastructure/`: 65 empty IaC stubs (`0` `.py`).
-- `tools/`: 14 `.py` files, 14 LOC (**100% 1-line stubs**).
-
-Independent architectural challenges surfaced:
-1. **Why V2 scaffold directories were NOT bulk-deleted:** `scripts/validation/validate_local_ready.py` and `tests/architecture/` explicitly validate `packages/core/src`, `packages/infrastructure/src`, `services/*`, and `workers/src`. Deleting them blindly would break the `190 passed` acceptance gate. Genuine duplicate business code inside `packages/` was consolidated directly instead (`deduplication.py` + `splink_engine.py`, `-1,188` lines; `packages/shared-ui/`, `-2,538` lines; 6 duplicate Compose files, `-1,603` lines).
-2. **`domain/normalizer.py` vs `pipeline/normalizer.py`:** `domain/normalizer.py` exposes **15 public symbols** while `pipeline/normalizer.py` exposes only **4** (`diff_lines=1,116`). Left unmerged to avoid silent behavior regression without full parity testing.
-3. **Host PostgreSQL 18.6 vs Docker/CI PostgreSQL 16:** Docker Compose, existing volume `dataextraction-local_postgres_data`, and CI are standardized on **PostgreSQL 16**; host `:5432` runs **PostgreSQL 18.6** — do not downgrade destructively.
-4. **Migration `028` numbering conflict:** `027_gmaps_stage1.sql` is uncommitted developer WIP, so `REVOKE CREATE ... FROM PUBLIC` SQL is staged at [proposed_revoke_public_schema_create.sql](../database/proposed_revoke_public_schema_create.sql).
-5. **Google Maps 3-layer duality:** Full comparison in [GOOGLE_MAPS_CONSOLIDATION.md](../architecture/GOOGLE_MAPS_CONSOLIDATION.md). `roshan/` (96 untracked files) introduces 21 absent tables across 4 new schemas (`raw_extraction`, `source_registry`, `staging_extraction`, `audit_compliance`) and a 9th queue (`dex-stage-1-google-maps`). Preserved safely behind `ENABLE_ROSHAN_GMAPS_WORKER=false` & `mode="fixture"`; owner sign-off required before dropping/retargeting `roshan/support/`.
-6. **Live-DB coupled tests & SearXNG gap:** `test_openmap_connector_reconcile_checkpoints` is now isolated; `test_agent5_governance_execution.py` and `test_agent2_p0_production_readiness.py` still hit live `:5432`. `searxng_client.py` remains a 1-line placeholder with no Compose service.
+In [test_config_and_migration_consistency.py](../../tests/architecture/test_config_and_migration_consistency.py):
+- `test_shared_config_and_configuration_yamls_stay_identical`
+- `test_temporal_task_queues_match_workers_yaml` (exact 8 active queues)
+- `test_unified_source_registry_is_default_deny_and_complete`
+- `test_source_registry_runtime_guard_fails_closed`
+- `test_no_competing_roshan_runtime_or_ninth_queue`
+- `test_api_routers_import_ssrf_from_shared_infrastructure`
+- `test_obsolete_stub_directories_retired`
+- `test_ci_and_compose_standardize_on_postgres_16`
+- `test_domain_and_pipeline_dedup_and_splink_share_single_canonical_class`
 
 ---
 
-## 3. Verification Evidence & Test Results
+## 4. Verification Results & Local Runtime Evidence
 
-### Local Foundation & Runtime
-- `python scripts/validation/validate_local_ready.py --env-file .env.local` *(Docker running, unsandboxed)*:
-  - **`189 passed in 4.37s`**
+- **Local Foundation Gate (`validate_local_ready.py --env-file .env.local`):**
+  - **`190 passed in 4.04s`**
   - `LOCAL_STATIC_ACCEPTANCE=passed`
-  - `LOCAL_POSTGRES_QUERY=passed`
-  - `LOCAL_FOUNDATION_SERVICES=healthy`
-- **Unified Live Runtime Probe (FastAPI + Next.js Standalone):**
-  - `http://127.0.0.1:8000/health/live` → `HTTP 200` (`dataextraction-api`)
-  - `http://127.0.0.1:8000/health/ready` → `HTTP 200` (`database_pool: initialized=true, minconn=2, maxconn=50, closed=false`)
-  - `http://127.0.0.1:3000/api/health` & `/` → `HTTP 200` (`dataextraction-customer-portal`)
-  - `http://127.0.0.1:3001/api/health` & `/` → `HTTP 200` (`dataextraction-admin-portal`)
+  - `LOCAL_POSTGRES_QUERY=passed` (Docker PostgreSQL 16 `:5434`)
+  - `LOCAL_FOUNDATION_SERVICES=healthy` (Docker PG 16 + Temporal `:7233`)
+- **Live FastAPI & Worker Verification:**
+  - `GET http://127.0.0.1:8000/health/live` → **`HTTP 200`** (`dataextraction-api`)
+  - `GET http://127.0.0.1:8000/health/ready` → **`HTTP 200`** (`database_pool: initialized=true, minconn=2, maxconn=50, closed=false`)
+  - `GET http://127.0.0.1:8000/api/stage1/google-maps/health` → **`HTTP 404`** (retired competing router confirmed unmounted)
+  - `import packages.temporal.workers.worker_geospatial` → **`True`** (no `roshan` imports, single `geospatial-domain-queue`)
+- **Earlier Verified Live Evidence (Unchanged Subsystems):**
+  - Next.js portals (`customer-portal` `:3000`, `admin-portal` `:3001`) standalone builds & live HTTP `200` probes.
+  - Isolated Stage 1 Docker E2E FDIC workflow (`stage1-acc-acc1-1cc2ef` retry recovery `attempt=2`, `stage1-acc-acc2-182739` idempotency `5` rows, SHA-256 manifest verified).
+  - `pg_dump.exe` backup (`198,865,822` bytes, `TOC_LINES=2199`, `PG 18.6`).
 
-### Isolated Stage 1 Docker Acceptance Test (`registry-ingestion-queue` + PG 16 `:5434` + FDIC)
-- **Run 1 (Retry Recovery):** `workflow_id=stage1-acc-acc1-1cc2ef`, `run_id=dba338fc-18f6-49ff-aa7e-4f6ccac0e0b3`, `status=COMPLETED`, `attempt=2` (after intentional attempt-1 transient failure), `http_status=200`, `fetched=5`, `durable_row_count=5`, `evidence_bytes=1192`, `evidence_sha256=c37d26ddf9ee980460ddaf92f9b79a5c472ed47d42b26b557272196a63574974`.
-- **Run 2 (Idempotency):** `workflow_id=stage1-acc-acc2-182739`, `run_id=e7b18d0f-f20a-4d7a-b7cb-397770c8e762`, `status=COMPLETED`, `attempt=1`, `durable_row_count=5` (`idempotency_verified=true`, `retry_recovery_verified=true`).
-- Isolated schema `stage1_acceptance_tmp` dropped cleanly after verification; host `:5432` untouched.
-
-### Automated Test Suites
-| Suite | Actual Result |
-|---|---|
-| `tests/architecture tests/contract tests/security` + gmaps (`wrapper`, `parsers`, `temporal`, `roshan`) + `phase3_domain`, `dedup`, `splink`, `phase12_adjudicator`, `agent2`, `agent3`, `phase7_kg` | **`126 passed in 23.33s`** *(after dedup/Splink & GMaps consolidation)* |
-| `python scripts/validation/validate_local_ready.py --env-file .env.local` *(post-consolidation)* | **`190 passed in 5.68s`**, `LOCAL_STATIC_ACCEPTANCE=passed`, `LOCAL_POSTGRES_QUERY=passed`, `LOCAL_FOUNDATION_SERVICES=healthy` |
-| `tests/architecture tests/contract tests/security tests/unit/osm/test_phase2_phase3_integration.py` | **`47 passed in 11.37s`** |
-| `tests/security/test_refactoring_security_regressions.py` | **`11 passed in 12.01s`** |
-| `tests/unit/backend/test_agent1_registry_execution.py` | **`6 passed in 11.49s`** |
-| `tests/unit/backend/test_agent2_geospatial_execution.py` | **`8 passed in 4.85s`** |
-| `tests/unit/backend/test_agent3_identity_execution.py` | **`9 passed in 6.41s`** |
-| `tests/unit/backend/test_agent4_executive_execution.py` | **`8 passed in 6.12s`** |
-| `tests/unit/backend/test_agent5_governance_execution.py` | **`TIMEOUT (>25s)`** *(queries live 286K-row `:5432` DB)* |
-| `tests/unit/backend/test_agent6_search_sync_execution.py` | **`5 passed in 3.25s`** |
-| `tests/unit/backend/test_agent7_email_enrichment_execution.py` | **`7 passed in 2.78s`** |
-| `tests/unit/backend/test_agent2_p0_production_readiness.py` | **`TIMEOUT (>25s)`** *(full live-DB asyncio benchmark suite)* |
-| Prior suites (unchanged code): 31 backend phase/unit files, discovery/federal/gmaps/osm/scrapers/ai_stack, portal `typecheck`/`lint`/`build` | `374 passed` (+ `test_phase6_delivery` fixed `19 passed`), `531 passed / 51 skipped` (+ `test_leadintel`/`test_planner` fixed `35 passed`), both portals exit `0`. |
-
----
-
-## 4. Database Backup & Migration Ledger Audit
-
-Full details: [MIGRATION_RECONCILIATION_PLAN.md](../database/MIGRATION_RECONCILIATION_PLAN.md).
-
-- **Verified Backup:** `pg_dump.exe` (`PG 18.6`) → `198,865,822` bytes custom format, `TOC_LINES=2199` verified via `pg_restore.exe -l`.
-- **Ledger Findings:**
-  - `public.schema_migrations`: 5 rows (`001`–`004` `EXACT`, `005` `DIFF(8f1aacab3a)` applied `2026-11-02`, before git commit `0465952` on `2026-11-06`).
-  - `ops_dataextraction.schema_migrations` (`apply_kg_migration.py`, deprecated): 21 rows (`001`–`005, 008–014, 021` `EXACT`; `006, 007, 015–020` `LF_ONLY`).
-  - `022`–`027` missing from both ledgers (`023`: 6/6 tables present; `024`: 0/2 present; `027` WIP: 0/21 present).
-  - All 5 core schemas from `007` already grant explicit `UC` to `dex_user`; `PUBLIC` revoke SQL staged at [proposed_revoke_public_schema_create.sql](../database/proposed_revoke_public_schema_create.sql).
+*(Latest full consolidation pytest batch: **186/186 passed** after updating `test_agent2_geospatial_execution.py`'s SSRF mock target from `gmaps_scraper.website.ssrf.is_safe_url` to canonical `packages.infrastructure.ssrf.is_safe_url`.)*
 
 ---
 
@@ -112,16 +91,15 @@ Full details: [MIGRATION_RECONCILIATION_PLAN.md](../database/MIGRATION_RECONCILI
 9. `d56656a` — `refactor(config): unify read-only source registry, env precedence, and drift guards`
 10. `b0139b0` — `docs: add migration reconciliation plan, startup guide, updated tests and report`
 11. `f141737` — `refactor(foundation): enforce runtime source registry, standardize PG 16, isolate OSM test, verify Docker stack`
-12. *(This commit)* — `refactor(core): consolidate dedup/Splink into pipeline and unify GMaps registry/block-signal guard`
-
-**Pre-existing developer WIP preserved unstaged:** `API.md`, `TESTING.md`, `docs/operations/v2-implementation-status.md`, `infra/docker/Dockerfile.worker`, `packages/infrastructure/migration_manager.py`, `packages/scrapers/mexico/*`, `packages/temporal/workers/worker_geospatial.py`, `requirements.txt`, remaining WIP in `packages/api/main.py` & `.env.example`, plus untracked `google_maps/roshan/`, `google_maps_stage1_router.py`, `027_gmaps_stage1.sql`, `config/mexico_sources.yaml`, etc.
+12. `15985ae` — `refactor(core): consolidate dedup/Splink into pipeline and unify GMaps registry/block-signal guard`
+13. *(This commit)* — `refactor(consolidation): retire stub trees & roshan runtime, extract shared SSRF, migrate shims, integrate GMaps pure helpers`
 
 ---
 
-## 6. Remaining Open Gates Before `PASS`
+## 6. Remaining Platform Blockers (Outside This Consolidation Scope)
 
-1. Owner approval to execute migration-ledger unification & `proposed_revoke_public_schema_create.sql` on `:5432` (rehearsed on restored backup copy first).
-2. Pull/configure and verify MinIO, OpenSearch (until PG FTS/trigram replaces it), and implement + deploy real SearXNG client/container.
-3. Migrate `test_agent5_governance_execution.py` and `test_agent2_p0_production_readiness.py` to isolated disposable PostgreSQL fixtures.
-4. Owner decision on Google Maps stack consolidation (`src/gmaps_scraper/` vs `roshan/`), permanent numbering for `027_gmaps_stage1.sql`, and host PG `18.6` → `16` alignment plan.
-5. Complete deferred Stage 2–7 target architecture work (DuckLake/S3 publication, PG FTS/trigram, durable IdP & tenant membership RBAC, `/login` & `/register` UI).
+1. Live `:5432` migration-ledger unification & `proposed_revoke_public_schema_create.sql` execution (awaiting DB-owner sign-off; backup verified).
+2. Host `PostgreSQL 18.6` vs Docker/CI `PostgreSQL 16` cutover decision.
+3. MinIO, OpenSearch (until PG FTS/trigram parity), and SearXNG real connector/container deployment.
+4. Migrating `test_agent5_governance_execution.py` and `test_agent2_p0_production_readiness.py` from live `:5432` to disposable DB fixtures.
+5. Future follow-ups: retiring `src/gmaps_scraper/web/` legacy UI after portal parity, moving `SafeWebsiteCrawler`/`WebsiteExtractor` out of `gmaps_scraper/website/`, and completing Stage 2–7 target architecture (DuckLake/S3, PG FTS/trigram, durable IdP).

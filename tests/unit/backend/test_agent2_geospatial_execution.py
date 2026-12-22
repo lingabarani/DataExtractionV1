@@ -196,7 +196,7 @@ class TestAgent2GeospatialExecution(unittest.TestCase):
 
         with patch("packages.temporal.activities.gmaps_activities._get_postgres_connection", side_effect=[query_conn, update_conn]), \
              patch("packages.temporal.activities.gmaps_activities._release_postgres_connection"), \
-             patch("gmaps_scraper.website.ssrf.is_safe_url", return_value=(False, "Private/metadata IP blocked")) as mock_ssrf, \
+             patch("packages.infrastructure.ssrf.is_safe_url", return_value=(False, "Private/metadata IP blocked")) as mock_ssrf, \
              patch("gmaps_scraper.website.verifier.WebsiteVerifier") as mock_verifier_cls:
             res = asyncio.run(run_gmaps_website_verification_activity("batch_ssrf", limit=5))
 

@@ -21,7 +21,7 @@ from packages.domain.llm_entity_resolver import (
     LLMEntityResolver,
     llm_entity_resolver,
 )
-from packages.domain.splink_engine import SplinkIdentityLinker
+from packages.pipeline.splink_identity_linker import SplinkIdentityLinker
 from packages.infrastructure.ollama_client import ollama_client
 
 

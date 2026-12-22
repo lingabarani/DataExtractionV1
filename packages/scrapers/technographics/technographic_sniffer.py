@@ -199,7 +199,7 @@ class TechnographicSniffer:
         url = f"https://{domain}"
         timeout = aiohttp.ClientTimeout(total=self.timeout)
 
-        from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+        from packages.infrastructure.ssrf import is_safe_url
         safe, reason = is_safe_url(url, check_dns=True)
         if not safe:
             logger.warning("Technographic HTTP probe blocked unsafe URL %s: %s", url, reason)

@@ -40,7 +40,7 @@ from packages.domain.normalizer import (
     normalize_executive_titles_batch,
     normalize_person,
 )
-from packages.domain.splink_engine import SplinkIdentityLinker
+from packages.pipeline.splink_identity_linker import SplinkIdentityLinker
 from packages.infrastructure.config_manager import config_manager
 from packages.infrastructure.ollama_client import (
     CircuitBreakerState,

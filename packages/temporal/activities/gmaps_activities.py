@@ -481,7 +481,7 @@ async def run_gmaps_website_verification_activity(batch_id: str, limit: Optional
     )
     _safe_heartbeat({"stage": "claiming", "batch_id": batch_id, "limit": eff_limit})
 
-    from gmaps_scraper.website.ssrf import is_safe_url
+    from packages.infrastructure.ssrf import is_safe_url
     from gmaps_scraper.website.verifier import WebsiteVerifier
     from packages.scrapers.google_maps.postgres_writer import extract_domain_from_url
 

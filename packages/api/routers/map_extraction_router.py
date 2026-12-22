@@ -38,7 +38,7 @@ try:
     from packages.api.dependencies import UserPrincipal, require_admin
 except ImportError:
     from api.deps import UserPrincipal, get_current_user as require_admin  # type: ignore
-from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+from packages.infrastructure.ssrf import is_safe_url
 try:
     from packages.scrapers.open_map.config import OverpassConfig, default_config
     from packages.scrapers.open_map.circuit_breaker import EndpointCircuitBreaker

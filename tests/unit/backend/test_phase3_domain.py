@@ -39,8 +39,8 @@ from packages.domain.validation import (
     normalize_postal_code,
     validate_coordinates,
 )
-from packages.domain.deduplication import Deduplicator, DedupResult
-from packages.domain.splink_engine import SplinkIdentityLinker, SplinkEngine, splink_engine
+from packages.pipeline.deduplicator import Deduplicator, DedupResult
+from packages.pipeline.splink_identity_linker import SplinkIdentityLinker, SplinkEngine, splink_engine
 from packages.domain.lead_builder import build_us_lead
 from packages.domain.gleif_enricher import (
     validate_lei_checksum,

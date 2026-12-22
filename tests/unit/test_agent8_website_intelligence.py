@@ -12,7 +12,7 @@ import unittest
 from packages.enrichment.website.tech_stack import TechStackDetector
 from packages.enrichment.website.verifier import FieldCrossVerifier
 from packages.enrichment.website.csuite_extractor import CSuiteExtractor
-from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+from packages.infrastructure.ssrf import is_safe_url
 
 
 class TestAgent8WebsiteIntelligence(unittest.TestCase):

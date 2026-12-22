@@ -127,7 +127,7 @@ class AsyncTokenBucketLimiter:
                 await asyncio.sleep(needed)
 
 
-from packages.scrapers.google_maps.src.gmaps_scraper.website.ssrf import is_safe_url
+from packages.infrastructure.ssrf import is_safe_url
 
 _MAX_SAFE_REDIRECTS = 3
 
