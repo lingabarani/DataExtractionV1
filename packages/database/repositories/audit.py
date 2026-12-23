@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -50,6 +51,22 @@ class AuditProvenanceRepository(BaseRepository[AuditEvent]):
         extraction_version: str = "1.0",
         confidence: float = 1.0,
     ) -> FieldProvenance:
+        existing = self.session.scalar(
+            select(FieldProvenance).where(
+                FieldProvenance.entity_type == entity_type,
+                FieldProvenance.entity_id == entity_id,
+                FieldProvenance.field_name == field_name,
+                FieldProvenance.source_key == source_key,
+                FieldProvenance.extraction_version == extraction_version,
+            )
+        )
+        if existing is not None:
+            existing.observation_id = observation_id
+            existing.confidence = confidence
+            existing.observed_at = datetime.now(timezone.utc)
+            self.session.flush()
+            return existing
+
         prov = FieldProvenance(
             entity_type=entity_type,
             entity_id=entity_id,

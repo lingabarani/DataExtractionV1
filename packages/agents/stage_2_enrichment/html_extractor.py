@@ -174,6 +174,56 @@ def extract_leadership_cues_from_html(
     return cues[:10]
 
 
+_PRODUCT_HEADING_RE = re.compile(r"\b(products?|productos|solutions?|soluciones)\b", re.I)
+_SERVICE_HEADING_RE = re.compile(r"\b(services?|servicios|capabilities|capacidades)\b", re.I)
+_INLINE_PRODUCTS_RE = re.compile(r"(?:Products(?:\s+include)?|Productos)\s*:\s*([^.\n]{4,140})", re.I)
+_INLINE_SERVICES_RE = re.compile(r"(?:Services(?:\s+include)?|Servicios)\s*:\s*([^.\n]{4,140})", re.I)
+
+
+def extract_products_and_services_from_html(
+    soup: BeautifulSoup,
+    *,
+    visible_text: str,
+) -> tuple[list[str], list[str]]:
+    """Deterministically extract products and services from headings/lists and labeled clauses."""
+    products: list[str] = []
+    services: list[str] = []
+    seen_p: set[str] = set()
+    seen_s: set[str] = set()
+
+    def _add(target: list[str], seen: set[str], raw: str) -> None:
+        cleaned = " ".join(raw.split()).strip(" .,-:;")
+        if 2 <= len(cleaned) <= 80 and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            target.append(cleaned)
+
+    for heading in soup.find_all(["h1", "h2", "h3", "h4", "strong"]):
+        h_text = heading.get_text(" ", strip=True)
+        if not h_text or len(h_text) > 60:
+            continue
+        is_prod = bool(_PRODUCT_HEADING_RE.search(h_text))
+        is_serv = bool(_SERVICE_HEADING_RE.search(h_text))
+        if not (is_prod or is_serv):
+            continue
+        next_list = heading.find_next(["ul", "ol"])
+        if next_list is not None:
+            for li in next_list.find_all("li")[:8]:
+                val = li.get_text(" ", strip=True)
+                if is_prod:
+                    _add(products, seen_p, val)
+                if is_serv:
+                    _add(services, seen_s, val)
+
+    for m in _INLINE_PRODUCTS_RE.findall(visible_text):
+        for part in m.split(","):
+            _add(products, seen_p, part)
+    for m in _INLINE_SERVICES_RE.findall(visible_text):
+        for part in m.split(","):
+            _add(services, seen_s, part)
+
+    return products[:10], services[:10]
+
+
 def parse_html_artifact(
     *,
     url: str,

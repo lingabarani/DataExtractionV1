@@ -109,7 +109,7 @@ class PlatformSettings(BaseSettings):
     ollama_enabled: bool = Field(default=True, alias="OLLAMA_ENABLED")
     ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
     ollama_model: str = Field(default="llama3.1:8b", alias="OLLAMA_MODEL")
-    ollama_timeout_seconds: float = Field(default=15.0, alias="OLLAMA_TIMEOUT_SECONDS")
+    ollama_timeout_seconds: float = Field(default=45.0, alias="OLLAMA_TIMEOUT_SECONDS")
     ollama_keep_alive: str = Field(default="30m", alias="OLLAMA_KEEP_ALIVE")
 
     # Permitted Source Discovery (SearXNG)

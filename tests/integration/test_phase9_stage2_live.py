@@ -224,6 +224,7 @@ async def test_live_temporal_stage2_workflow_batch_execution(
                     "staging_root_override": str(tmp_path),
                     "batch_limit": 5,
                     "verify_website": False,
+                    "state_codes": ["__NONE__"],
                 },
             ),
             id=f"{run_id}-wf",

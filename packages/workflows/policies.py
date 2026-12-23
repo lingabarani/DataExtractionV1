@@ -45,10 +45,10 @@ _STAGE_TIMEOUTS: dict[str, StageTimeoutPolicy] = {
         workflow_execution_timeout=timedelta(hours=1),
     ),
     StageName.STAGE_2_ENRICHMENT.value: StageTimeoutPolicy(
-        start_to_close_timeout=timedelta(minutes=10),
-        schedule_to_close_timeout=timedelta(minutes=30),
-        heartbeat_timeout=timedelta(seconds=30),
-        workflow_execution_timeout=timedelta(hours=1),
+        start_to_close_timeout=timedelta(minutes=90),
+        schedule_to_close_timeout=timedelta(minutes=120),
+        heartbeat_timeout=timedelta(seconds=120),
+        workflow_execution_timeout=timedelta(hours=3),
     ),
     StageName.STAGE_3_RESOLUTION.value: StageTimeoutPolicy(
         start_to_close_timeout=timedelta(minutes=10),

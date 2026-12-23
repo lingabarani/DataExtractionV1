@@ -9,6 +9,10 @@ from packages.database.models.checkpoint import (
 from packages.database.models.contacts import BusinessContact
 from packages.database.models.enrichment import (
     EnrichedCompanyObservation,
+    Stage2OrganizationCheckpoint,
+    Stage2QueryResultLink,
+    Stage2SearchQuery,
+    Stage2SearchResult,
     WebsiteCrawlEvidence,
 )
 from packages.database.models.freshness import (
@@ -93,6 +97,10 @@ __all__ = [
     "RawObservation",
     "SourceDefinition",
     "SourcePolicy",
+    "Stage2OrganizationCheckpoint",
+    "Stage2QueryResultLink",
+    "Stage2SearchQuery",
+    "Stage2SearchResult",
     "SuppressionEntry",
     "TaxonomyEntry",
     "TaxonomyImportVersion",

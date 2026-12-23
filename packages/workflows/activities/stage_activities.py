@@ -139,15 +139,40 @@ async def run_stage_2_enrichment_activity(payload: StageExecutionInput) -> Stage
     )
     limit = int(payload.metadata.get("batch_limit", 25))
     verify_website = bool(payload.metadata.get("verify_website", True))
+    raw_multi_query = payload.metadata.get("enable_multi_query")
+    enable_multi_query = True if raw_multi_query is None else bool(raw_multi_query)
 
     with session_scope(settings) as session:
-        summary = await service.enrich_pending_observations(
-            session,
-            run_id=payload.run_id,
-            source_key=payload.source_key,
-            limit=limit,
-            verify_website=verify_website,
-        )
+        if enable_multi_query:
+            summary = await service.enrich_pending_organizations(
+                session,
+                run_id=payload.run_id,
+                country_codes=payload.metadata.get("country_codes") or payload.country_scope or None,
+                state_codes=payload.metadata.get("state_codes"),
+                category_filters=payload.metadata.get("category_filters"),
+                limit=limit,
+                max_queries_per_org=int(payload.metadata.get("max_queries_per_org", 15)),
+                max_subpages=(
+                    int(payload.metadata["max_subpages"])
+                    if "max_subpages" in payload.metadata
+                    else None
+                ),
+                verify_website=verify_website,
+                heartbeat_cb=lambda proc, tot: heartbeat_progress(
+                    StageName.STAGE_2_ENRICHMENT.value,
+                    step="enriching_organizations",
+                    processed=proc,
+                    total=max(1, tot),
+                ),
+            )
+        else:
+            summary = await service.enrich_pending_observations(
+                session,
+                run_id=payload.run_id,
+                source_key=payload.source_key,
+                limit=limit,
+                verify_website=verify_website,
+            )
 
     heartbeat_progress(
         StageName.STAGE_2_ENRICHMENT.value,

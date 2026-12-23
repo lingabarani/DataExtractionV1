@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
@@ -28,6 +29,36 @@ _ANTI_BOT_MARKERS: tuple[str, ...] = (
     "verify you are human",
     "checking your browser before accessing",
 )
+
+
+_SUBPAGE_PRIORITY_KEYWORDS: tuple[tuple[str, int], ...] = (
+    ("about", 1),
+    ("quienes-somos", 1),
+    ("nosotros", 1),
+    ("company", 1),
+    ("products", 2),
+    ("productos", 2),
+    ("services", 2),
+    ("servicios", 2),
+    ("contact", 2),
+    ("contacto", 2),
+    ("leadership", 3),
+    ("team", 3),
+    ("certifications", 4),
+    ("careers", 5),
+)
+
+
+def prioritize_internal_links(links: Sequence[str]) -> list[str]:
+    """Order corporate subpages by B2B intelligence value while preserving relative order."""
+    def _rank(url: str) -> tuple[int, int]:
+        low = url.lower()
+        for kw, weight in _SUBPAGE_PRIORITY_KEYWORDS:
+            if kw in low:
+                return (weight, len(low))
+        return (10, len(low))
+
+    return sorted(dict.fromkeys(links), key=_rank)
 
 
 def _contains_anti_bot_gate(status_code: int, html_lower: str) -> bool:
@@ -109,8 +140,14 @@ class SafeWebsiteCrawler:
             retryable=False,
         )
 
-    async def crawl_company_site(self, url: str) -> list[CrawledPageArtifact]:
-        """Safely crawl primary URL plus up to max_subpages same-domain corporate subpages."""
+    async def crawl_company_site(
+        self,
+        url: str,
+        *,
+        max_subpages: int | None = None,
+    ) -> list[CrawledPageArtifact]:
+        """Safely crawl primary URL plus up to max_subpages prioritized corporate subpages."""
+        subpage_limit = self._max_subpages if max_subpages is None else max(0, int(max_subpages))
         target = normalize_candidate_url(url)
         domain = extract_registered_domain(target)
 
@@ -154,7 +191,7 @@ class SafeWebsiteCrawler:
             )
             artifacts = [primary_artifact]
 
-            for sub_url in primary_artifact.internal_links[: self._max_subpages]:
+            for sub_url in prioritize_internal_links(primary_artifact.internal_links)[:subpage_limit]:
                 if not await self._check_robots(client, sub_url):
                     continue
                 try:

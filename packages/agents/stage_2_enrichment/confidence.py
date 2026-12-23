@@ -20,9 +20,13 @@ def score_enriched_profile(
         "website": 0.95 if website_verified else (0.55 if crawled_pages_count > 0 else 0.2),
         "company_name": 0.92 if profile.company_name else 0.0,
         "industry_taxonomy": (
-            min(0.95, 0.72 + ai_boost + crawl_boost)
-            if profile.taxonomy_code and profile.taxonomy_code != "541990"
-            else (0.55 if profile.primary_industry else 0.2)
+            round(profile.classification_confidence, 3)
+            if profile.classification_confidence > 0
+            else (
+                min(0.95, 0.72 + ai_boost + crawl_boost)
+                if profile.taxonomy_code
+                else (0.45 if profile.primary_industry else 0.15)
+            )
         ),
         "summary": (
             min(0.92, 0.65 + ai_boost + crawl_boost)

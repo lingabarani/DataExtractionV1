@@ -41,22 +41,31 @@ class SearXNGClient:
         *,
         limit: int = 8,
         categories: str = "general",
+        language: str | None = None,
+        client: httpx.AsyncClient | None = None,
     ) -> list[SearXNGSearchHit]:
         """Search permitted indexes via SearXNG JSON API and return safe public URLs."""
         cleaned_query = query.strip()
         if not cleaned_query:
             return []
 
+        params: dict[str, str] = {
+            "q": cleaned_query,
+            "format": "json",
+            "categories": categories,
+        }
+        if language and language.strip():
+            params["language"] = language.strip().lower()
+
+        async def _do_get(http_client: httpx.AsyncClient) -> httpx.Response:
+            return await http_client.get(f"{self.base_url}/search", params=params)
+
         try:
-            async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as client:
-                resp = await client.get(
-                    f"{self.base_url}/search",
-                    params={
-                        "q": cleaned_query,
-                        "format": "json",
-                        "categories": categories,
-                    },
-                )
+            if client is not None:
+                resp = await _do_get(client)
+            else:
+                async with httpx.AsyncClient(timeout=10.0, transport=self._transport) as own_client:
+                    resp = await _do_get(own_client)
         except httpx.HTTPError as exc:
             raise ConnectorError(
                 f"SearXNG search failed: {redact_text(str(exc))}",
