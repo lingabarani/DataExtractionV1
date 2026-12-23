@@ -7,7 +7,8 @@ load_dotenv()
 
 class USPipelineSettings:
     # ─── API Keys ────────────────────────────────────────────────────────────
-    CENSUS_DATA_API_KEY = os.getenv("CENSUS_DATA_API_KEY", "")
+    CENSUS_DATA_API_KEY = os.getenv("CENSUS_DATA_API_KEY") or os.getenv("CENSUS_API_KEY", "")
+    CENSUS_API_KEY = CENSUS_DATA_API_KEY
     DATA_GOV_API_KEY = os.getenv("DATA_GOV_API_KEY", "")
     SAM_GOV_API_KEY = os.getenv("SAM_GOV_API_KEY", "")
     BLS_API_KEY = os.getenv("BLS_API_KEY", "")

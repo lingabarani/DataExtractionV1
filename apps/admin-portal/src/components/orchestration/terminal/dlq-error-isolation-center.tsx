@@ -64,10 +64,10 @@ export function DLQErrorIsolationCenter({
     try {
       if (onReplay) {
         await onReplay(selectedIds);
+        setSelectedIds([]);
       } else {
-        toast.success(`Replaying ${selectedIds.length} quarantined records back into staging queues.`);
+        toast.error("DLQ replay handler is not wired in this view.");
       }
-      setSelectedIds([]);
     } catch {
       toast.error("Replay operation failed");
     } finally {
@@ -81,10 +81,10 @@ export function DLQErrorIsolationCenter({
     try {
       if (onDiscard) {
         await onDiscard(selectedIds);
+        setSelectedIds([]);
       } else {
-        toast.success(`Discarded ${selectedIds.length} records from DLQ repository.`);
+        toast.error("DLQ discard handler is not wired in this view.");
       }
-      setSelectedIds([]);
     } catch {
       toast.error("Discard operation failed");
     } finally {

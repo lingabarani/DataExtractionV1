@@ -51,13 +51,8 @@ def get_connector(source_key: str, config: Optional[SourceConfig] = None) -> Sou
         raise ValueError(f"Unknown source connector '{source_key}'. Available: {list(CONNECTOR_CLASSES.keys())}")
     
     cfg = config or sources_registry.get_source(source_key)
-    if not cfg:
-        cfg = SourceConfig(
-            name=source_key.upper(),
-            description=f"Source connector for {source_key}",
-            enabled=True,
-            type="api" if source_key.lower() in API_CONNECTOR_KEYS else "directory",
-            category="api" if source_key.lower() in API_CONNECTOR_KEYS else "scraping",
-            source_type="official_api" if source_key.lower() in API_CONNECTOR_KEYS else "public_directory",
-        )
+    if not cfg or not cfg.enabled:
+        raise PermissionError(f"Mexico source {source_key} is not enabled")
+    if source_key.lower() == "rpc" or cfg.raw_config.get("integration_status") in {"catalog_only", "prohibited_bulk"}:
+        raise PermissionError(f"Mexico source {source_key} has no approved acquisition adapter")
     return cls(cfg)

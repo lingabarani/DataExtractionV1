@@ -289,6 +289,142 @@ class GMapsP0Ledger:
                 for r in cur.fetchall()
             ]
 
+    # ── Child-Tile & Deep-Section Checkpoints (migration 030) ─────────────────
+
+    def upsert_tile_checkpoint(
+        self,
+        conn: Any,
+        *,
+        run_id: str,
+        tile_id: str,
+        country_code: str,
+        region_code: str,
+        category_id: str,
+        min_lat: float,
+        max_lat: float,
+        min_lng: float,
+        max_lng: float,
+        parent_tile_id: Optional[str] = None,
+        depth: int = 0,
+        status: str = "pending",
+        attempts: int = 0,
+        last_error: Optional[str] = None,
+    ) -> None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO raw_dataextraction.gmaps_tile_checkpoints (
+                    run_id, tile_id, parent_tile_id, country_code, region_code, category_id,
+                    depth, min_lat, max_lat, min_lng, max_lng, status, attempts, last_error, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (run_id, tile_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    attempts = GREATEST(gmaps_tile_checkpoints.attempts, EXCLUDED.attempts),
+                    last_error = EXCLUDED.last_error,
+                    updated_at = NOW();
+                """,
+                (
+                    run_id, tile_id, parent_tile_id, country_code.upper(), region_code.upper(),
+                    category_id, depth, min_lat, max_lat, min_lng, max_lng, status, attempts, last_error,
+                ),
+            )
+
+    def get_incomplete_tiles(self, conn: Any, *, run_id: str) -> List[Dict[str, Any]]:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT tile_id, parent_tile_id, country_code, region_code, category_id,
+                       depth, min_lat, max_lat, min_lng, max_lng, status, attempts, last_error
+                FROM raw_dataextraction.gmaps_tile_checkpoints
+                WHERE run_id = %s AND status NOT IN ('completed', 'blocked')
+                ORDER BY depth ASC, updated_at ASC;
+                """,
+                (run_id,),
+            )
+            return [
+                {
+                    "tile_id": r[0], "parent_tile_id": r[1], "country_code": r[2],
+                    "region_code": r[3], "category_id": r[4], "depth": r[5],
+                    "min_lat": r[6], "max_lat": r[7], "min_lng": r[8], "max_lng": r[9],
+                    "status": r[10], "attempts": r[11], "last_error": r[12],
+                }
+                for r in cur.fetchall()
+            ]
+
+    def upsert_section_checkpoint(
+        self,
+        conn: Any,
+        *,
+        run_id: str,
+        place_id: str,
+        section_name: str,
+        status: str,
+        artifact_ref: Optional[str] = None,
+        payload_sha256: Optional[str] = None,
+        unavailable_fields: Optional[List[str]] = None,
+        last_error: Optional[str] = None,
+    ) -> None:
+        import json as _json
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO raw_dataextraction.gmaps_section_checkpoints (
+                    run_id, place_id, section_name, status, artifact_ref,
+                    payload_sha256, unavailable_fields, last_error, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, NOW())
+                ON CONFLICT (run_id, place_id, section_name) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    artifact_ref = COALESCE(EXCLUDED.artifact_ref, gmaps_section_checkpoints.artifact_ref),
+                    payload_sha256 = COALESCE(EXCLUDED.payload_sha256, gmaps_section_checkpoints.payload_sha256),
+                    unavailable_fields = EXCLUDED.unavailable_fields,
+                    last_error = EXCLUDED.last_error,
+                    updated_at = NOW();
+                """,
+                (
+                    run_id, place_id, section_name, status, artifact_ref,
+                    payload_sha256, _json.dumps(unavailable_fields or []), last_error,
+                ),
+            )
+
+    def get_incomplete_sections(
+        self,
+        conn: Any,
+        *,
+        run_id: str,
+        place_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        with conn.cursor() as cur:
+            if place_id:
+                cur.execute(
+                    """
+                    SELECT place_id, section_name, status, artifact_ref, payload_sha256, unavailable_fields, last_error
+                    FROM raw_dataextraction.gmaps_section_checkpoints
+                    WHERE run_id = %s AND place_id = %s AND status NOT IN ('completed', 'extracted', 'blocked', 'unsupported')
+                    ORDER BY section_name ASC;
+                    """,
+                    (run_id, place_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT place_id, section_name, status, artifact_ref, payload_sha256, unavailable_fields, last_error
+                    FROM raw_dataextraction.gmaps_section_checkpoints
+                    WHERE run_id = %s AND status NOT IN ('completed', 'extracted', 'blocked', 'unsupported')
+                    ORDER BY place_id ASC, section_name ASC;
+                    """,
+                    (run_id,),
+                )
+            return [
+                {
+                    "place_id": r[0], "section_name": r[1], "status": r[2],
+                    "artifact_ref": r[3], "payload_sha256": r[4],
+                    "unavailable_fields": r[5], "last_error": r[6],
+                }
+                for r in cur.fetchall()
+            ]
+
 
 gmaps_p0_ledger = GMapsP0Ledger()
 

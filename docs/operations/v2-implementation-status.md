@@ -32,21 +32,6 @@ physical contracts or owner signoffs are complete.
 | Runtime and apps | Target `apps/api`, `apps/publication-adapter` and `orchestration/temporal` contain many scaffolds; worker bootstrap reports configuration validation separately from actual registered pools. Legacy portals and APIs are not target acceptance evidence. | Seven deterministic workflows with activity I/O, nine bounded pools, durable jobs, authorized customer/admin flows, static delivery and qualified hybrid bridge. |
 | Release | Local foundation gate is narrow; the independent V2 contract/PostgreSQL regression suite exists. | G3–G14 functional, isolation, recovery, performance, security, UAT and controlled deployment evidence. No production activation. |
 
-## Broader suite observation
-
-On 13 December 2026, `pytest --collect-only -q` collected 1,395 tests. A
-broader `tests/unit tests/contract tests/architecture` run was stopped after
-the first classified failure: 162 passed, 48 skipped, and the legacy
-`tests/unit/backend/test_agent2_p0_production_readiness.py` live-PostgreSQL
-outbox replay test failed because its expected `UPLOADED` row remained
-`PENDING`. That test uses the older `packages/infrastructure/kg_ingestion_bridge.py`
-and `storage_lakehouse.py` path; it is not evidence about the selected V2
-DuckLake publication protocol. The earlier unrestricted broad run was
-interrupted after it became slow and yielded no further classification.
-The broad suite is therefore not green. Its live database dependencies must
-be isolated before a complete rerun; the 182-test target local gate remains
-the only currently passed local target check recorded above.
-
 ## Decisions to close before durable target implementation
 
 1. **Architect and data/integration owners:** approve the target ADRs, field

@@ -1,0 +1,29 @@
+{
+  "lockfileVersion": 1,
+  "python_sdk": "mcp==1.30.0",
+  "python_servers": {
+    "sec_edgar_edgartools": {
+      "package": "edgartools==6.7.0",
+      "license": "MIT",
+      "module": "edgar.ai"
+    }
+  },
+  "npm_servers": {
+    "sam_gov_pilot": {
+      "package": "@cliwant/mcp-sam-gov",
+      "version": "1.17.0",
+      "license": "MIT"
+    },
+    "nonprofit_explorer_pilot": {
+      "package": "@cyanheads/nonprofit-explorer-mcp-server",
+      "version": "0.4.1",
+      "license": "Apache-2.0"
+    },
+    "denue_pilot": {
+      "package": "@pipeworx/mcp-denue",
+      "version": "0.2.1",
+      "license": "MIT",
+      "note": "Proxies via gateway.pipeworx.io without local DENUE_API_TOKEN; kept default_deny"
+    }
+  }
+}

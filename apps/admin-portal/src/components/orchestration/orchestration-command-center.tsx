@@ -29,6 +29,8 @@ import { OneReachDeliveryCenter } from "./operations/onereach-delivery-center";
 import { LiveMonospaceTerminal } from "./terminal/live-monospace-terminal";
 import { DLQErrorIsolationCenter } from "./terminal/dlq-error-isolation-center";
 import { ExtractedDataViewer } from "./operations/extracted-data-viewer";
+import { SourceRegistryPanel } from "./operations/source-registry-panel";
+import { McpRegistryPanel } from "./operations/mcp-registry-panel";
 import {
   GitMerge,
   Layers,
@@ -427,6 +429,14 @@ export function OrchestrationCommandCenter() {
                 <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
                 Extracted Data
               </TabsTrigger>
+              <TabsTrigger value="source-registry" className="text-xs gap-1.5 font-medium">
+                <Layers className="h-3.5 w-3.5 text-primary" />
+                Source Registry
+              </TabsTrigger>
+              <TabsTrigger value="mcp-registry" className="text-xs gap-1.5 font-medium">
+                <Layers className="h-3.5 w-3.5 text-primary" />
+                MCP Servers
+              </TabsTrigger>
             </TabsList>
 
             <span className="text-[11px] font-mono text-muted-foreground hidden md:inline-block">
@@ -490,6 +500,16 @@ export function OrchestrationCommandCenter() {
           {/* TAB 6: Extracted Staging Data & Excel Export */}
           <TabsContent value="extracted-data" className="space-y-6 mt-0">
             <ExtractedDataViewer />
+          </TabsContent>
+
+          {/* TAB 7: Authoritative Source Registry */}
+          <TabsContent value="source-registry" className="space-y-6 mt-0">
+            <SourceRegistryPanel />
+          </TabsContent>
+
+          {/* TAB 8: MCP Server Registry */}
+          <TabsContent value="mcp-registry" className="space-y-6 mt-0">
+            <McpRegistryPanel />
           </TabsContent>
         </Tabs>
       </main>

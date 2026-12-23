@@ -703,14 +703,38 @@ out center tags;"""
         self._throttle()
         results: List[Dict[str, Any]] = []
 
+        # Build safe, bounded Overpass QL tag filters from caller arguments
+        def _esc(val: str) -> str:
+            return val.replace("\\", "\\\\").replace('"', '\\"').strip()
+
+        filters: List[str] = []
+        if company_name:
+            filters.append(f'["name"~"{_esc(company_name)}",i]')
+        if state:
+            filters.append(f'["addr:state"="{_esc(state.upper())}"]')
+        if city:
+            filters.append(f'["addr:city"~"{_esc(city)}",i]')
+        if zip_code:
+            filters.append(f'["addr:postcode"="{_esc(zip_code)}"]')
+        if industry:
+            ind_esc = _esc(industry.lower())
+            filters.append(f'["office"~"{ind_esc}",i]')
+
+        filter_expr = "".join(filters)
+        if not filters:
+            # Avoid unbounded global queries when zero geographic/entity filters are provided.
+            logger.warning("OSM Overpass query called without filters; returning empty list to prevent unbounded scan.")
+            return []
+
+        capped_limit = max(1, min(int(limit), 200))
         query = f"""[out:json][timeout:25];
 (
-  node["shop"];
-  node["office"];
-  node["craft"];
-  node["industrial"];
+  node["shop"]{filter_expr};
+  node["office"]{filter_expr};
+  node["craft"]{filter_expr};
+  node["industrial"]{filter_expr};
 );
-out body {limit};"""
+out body {capped_limit};"""
 
         try:
             data = self.query_overpass(query)

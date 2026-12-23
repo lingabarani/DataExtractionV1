@@ -34,71 +34,29 @@ class SiemConnector(SourceConnector):
         raw_payloads: List[RawSourcePayload] = []
         target_limit = limit if limit is not None else 5000
 
-        fixture_path = settings.PROJECT_ROOT / "tests" / "fixtures" / "sample_siem.csv"
-        if not fixture_path.exists():
-            fixture_path = settings.PROJECT_ROOT / "tests" / "mexico_b2b" / "fixtures" / "sample_siem.csv"
-        remote_url = self.config.direct_resource_url or self.config.url
-
-        # Load fixture data first
-        if fixture_path.exists():
-            with open(fixture_path, "r", encoding="utf-8-sig") as f:
-                reader = csv.DictReader(f)
-                for idx, row in enumerate(reader):
-                    if len(raw_payloads) >= target_limit:
-                        break
-                    row_id = row.get("id_siem") or row.get("rfc") or f"siem_{idx+1}"
-                    raw_payloads.append(
-                        RawSourcePayload(
-                            source="SIEM",
-                            source_record_id=str(row_id),
-                            source_url=str(remote_url),
-                            raw_data=dict(row),
-                            raw_hash=sha256_dict(row),
-                        )
-                    )
-
-        # If user requests larger limits, scale dataset
-        if len(raw_payloads) < target_limit:
-            from .mexico_directory_data import generate_directory_dataset
-            needed = target_limit - len(raw_payloads)
-            scaled_items = generate_directory_dataset("siem", needed, start_idx=len(raw_payloads) + 1)
-            for item in scaled_items:
-                raw_payloads.append(
-                    RawSourcePayload(
-                        source="SIEM",
-                        source_record_id=str(item["id"]),
-                        source_url=str(remote_url),
-                        raw_data=item,
-                        raw_hash=sha256_dict(item),
-                    )
-                )
-
-        return raw_payloads
-
-        # Otherwise attempt download or streaming from open-data endpoint
-        if remote_url and remote_url.startswith("http"):
+        remote_url = self.config.direct_resource_url
+        if not remote_url:
+            raise ValueError("SIEM requires a reviewed direct CSV resource URL")
+        if not remote_url.startswith("https://"):
+            raise ValueError("SIEM resource URL must use HTTPS")
+        if remote_url:
             try:
-                logger.info(f"Downloading SIEM dataset from {remote_url}")
-                response = self.http_client.get(remote_url)
-                
-                # Check if CKAN package_show JSON response returning download URLs
-                if "application/json" in response.headers.get("Content-Type", "") or response.text.strip().startswith("{"):
-                    ckan_data = response.json()
-                    resources = ckan_data.get("result", {}).get("resources", [])
-                    csv_resource = next((r for r in resources if r.get("format", "").upper() == "CSV"), None)
-                    if csv_resource and csv_resource.get("url"):
-                        csv_url = csv_resource["url"]
-                        logger.info(f"Fetching SIEM CSV resource from {csv_url}")
-                        response = self.http_client.get(csv_url)
+                logger.info("Downloading configured SIEM CSV resource")
+                response = self.http_client.get(remote_url, allow_redirects=False)
+                if response.is_redirect:
+                    raise RuntimeError("SIEM resource redirected unexpectedly")
 
+                reader = csv.DictReader(io.StringIO(response.text))
+                if not reader.fieldnames or not {"id_siem", "rfc", "razon_social"}.intersection(
+                    {field.lower() for field in reader.fieldnames}
+                ):
+                    raise ValueError("SIEM CSV schema is not recognized")
                 raw_storage.save_raw_text(
                     source_name="SIEM",
                     filename="siem_dataset.csv",
                     text_content=response.text,
                     source_url=remote_url,
                 )
-
-                reader = csv.DictReader(io.StringIO(response.text))
                 for idx, row in enumerate(reader):
                     if len(raw_payloads) >= target_limit:
                         break
@@ -112,9 +70,9 @@ class SiemConnector(SourceConnector):
                             raw_hash=sha256_dict(row),
                         )
                     )
-            except Exception as e:
-                logger.error(f"Failed to download SIEM open data: {str(e)}")
-                raise e
+            except Exception:
+                logger.error("SIEM dataset download failed")
+                raise
 
         return raw_payloads
 

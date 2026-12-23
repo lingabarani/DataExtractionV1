@@ -2,17 +2,15 @@
 root_packages =
     apps
     services
-    orchestration
     workers
     packages
 
 [importlinter:contract:layered-v2-architecture]
-name = V2.0 Layered Dependency Direction (apps -> services -> packages)
+name = DataExtraction Layered Dependency Direction (apps -> services -> packages)
 type = layers
 layers =
     apps
     services
     packages
 ignore_imports =
-    apps.api.src.dataextraction_api.** -> packages.**
     services.** -> packages.**

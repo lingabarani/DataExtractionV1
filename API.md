@@ -144,3 +144,21 @@ When changing an endpoint:
 ## Local V2 integration API
 
 Set `ENABLE_LOCAL_V2_API=true` in a non-production environment to register `GET /api/v2/companies` and `POST /api/v2/observations`. Search requires authentication; observation ingestion requires administrator authorization and rejects unknown request fields. Workspace identity is derived from the authenticated principal. The flag defaults to false and is forbidden in production. This relational slice is not the final DuckLake publication path or durable identity-provider integration.
+
+## Google Maps Stage 1 adapter
+
+The selectively imported colleague implementation is exposed under `/api/v1/google-maps` when `ENABLE_ROSHAN_GMAPS_API=true`. Apply migration `027_gmaps_stage1.sql` and start the geospatial worker with `ENABLE_ROSHAN_GMAPS_WORKER=true` before using it. Both flags default to false. Every route requires an administrator principal.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/taxonomy/import` | Import the optional bundled taxonomy file, if installed |
+| POST | `/taxonomy/upload` | Upload and activate one bounded CSV or ZIP taxonomy |
+| GET | `/taxonomy` | Read active taxonomy |
+| POST | `/runs` | Submit a bounded Stage 1 job to the dedicated Temporal queue |
+| GET | `/runs/{run_id}/progress` | Read country, state, and category progress |
+| GET | `/runs/{run_id}/coverage` | Read tile and pagination diagnostics |
+| GET | `/runs/{run_id}/reconcile-csv` | Compare records and CSV ledger |
+| GET | `/storage` | Read stored hierarchy and business page |
+| GET | `/businesses/{business_id}` | Read a discovered business profile |
+
+`POST /runs` defaults to `mode: "fixture"`. It requires `max_businesses`, explicit country/state selections, and category IDs. Configured state, category, and business ceilings are enforced. Live `search_rpc` submission also requires `GOOGLE_MAPS_COLLECTION_MODE=search_rpc`, `GOOGLE_MAPS_LIVE_APPROVED=true`, and a separately approved source policy with `allow_live_collection=true`; none is provided by the migration. Source-use approval is required before setting those values. The branch's default taxonomy CSV was not present in the source snapshot, so use `/taxonomy/upload` for a custom CSV or ZIP.

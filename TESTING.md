@@ -129,14 +129,6 @@ Prioritize business-critical and failure-path coverage.
 
 ## Independent V2 regression gate
 
-`tests/unit` is not uniformly isolated: for example,
-`tests/unit/backend/test_agent2_p0_production_readiness.py` connects to a live
-PostgreSQL database and exercises the legacy geospatial lakehouse/outbox path.
-Do not treat a whole-directory `tests/unit` invocation as a safe V2-only unit
-gate or run it against a shared database. Use the target local gate for the
-selected target slice and run legacy/live integration tests with explicit
-database isolation and cleanup review.
-
 The contract-tests workflow runs the V2 processing, migration integrity, authorization and API tests independently of legacy bootstrap, followed by real PostgreSQL 16 compatibility and publication tests against a disposable database. The trust authentication setting is restricted to the ephemeral CI service; do not reuse it in local shared or production environments. Passing this workflow does not replace the broader backend, security, full pipeline, performance or recovery acceptance gates.
 
 The event-envelope contract test uses the pinned MIT-licensed `jsonschema` test dependency for local Draft 2020-12 validation with a format checker. It loads only checked-in schema files and does not resolve remote references. The dependency is test-only operationally, though the current consolidated requirements file installs test tools alongside runtime packages. Formal schema compatibility approval is still required before event producers and consumers are deployed.

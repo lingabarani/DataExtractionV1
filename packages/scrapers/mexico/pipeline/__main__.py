@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
 """
-CLI entrypoint for `python -m mexico_b2b.pipeline`
+CLI entrypoint for `python -m packages.scrapers.mexico.pipeline`
 Supports separated API, Public-Directory Scraping, and Combined pipeline runs.
 """
 
-import sys
 import argparse
-from pathlib import Path
+import sys
 
-# Ensure paths
-current_dir = Path(__file__).resolve().parent.parent.parent
-if str(current_dir) not in sys.path:
-    sys.path.insert(0, str(current_dir))
-
-from mexico_b2b.pipeline.ingestion import pipeline
-from mexico_b2b.utils.logging import logger
+from .ingestion import pipeline
+from ..config.sources import sources_registry
+from ..utils.logging import logger
 
 
 def main():
@@ -66,7 +61,19 @@ def main():
         help="Run validation and normalization without writing output files to disk",
     )
 
+    parser.add_argument(
+        "--list-sources",
+        action="store_true",
+        help="Show configured Mexico sources and their activation status without collecting data",
+    )
+
     args = parser.parse_args()
+
+    if args.list_sources:
+        for key, source in sorted(sources_registry.sources.items()):
+            status = "enabled" if source.enabled else "disabled"
+            print(f"{key}: {status} ({source.raw_config.get('integration_status', 'unspecified')})")
+        return
 
     category = args.category
     if not category:

@@ -11,7 +11,7 @@ from .db import Database
 from .http import HttpClient
 from .geo.resolve import resolve_location, get_country_bias
 from .search import build_search_pb, parse_search_rpc_response
-from .details import parse_place_details_response
+from .details import parse_place_details_response, parse_place_details_with_status
 from .reviews import build_boq_reviews_url, parse_reviews_response
 from .photos import download_photo_file
 from .tiling import recursive_tile_search
@@ -464,9 +464,30 @@ class JobManager:
 
                     try:
                         resp = await http_client.get(url)
-                        details = parse_place_details_response(resp.text, stub.cid)
-                        if details:
+                        details = parse_place_details_with_status(resp.text, stub.cid)
+                        sec_statuses = details.get("section_statuses") or {}
+                        if details and any(v == "extracted" for v in sec_statuses.values()):
                             self.db.update_place_details(stub.cid, details, status="details_done")
+                        try:
+                            from .p0_ledger import gmaps_p0_ledger
+                            from packages.infrastructure.db_connector import get_connection, release_connection
+                            pg_conn = get_connection()
+                            if pg_conn:
+                                try:
+                                    for sec_name, sec_status in sec_statuses.items():
+                                        gmaps_p0_ledger.upsert_section_checkpoint(
+                                            pg_conn,
+                                            run_id=str(job_id),
+                                            place_id=str(stub.place_id or stub.cid),
+                                            section_name=sec_name,
+                                            status=sec_status,
+                                            unavailable_fields=details.get("unavailable_fields") or [],
+                                        )
+                                    pg_conn.commit()
+                                finally:
+                                    release_connection(pg_conn)
+                        except Exception as chk_err:
+                            logger.debug("PG section checkpoint skipped for %s: %s", stub.cid, chk_err)
                     except Exception as e:
                         logger.warning(f"Failed details for {stub.name}: {e}")
 

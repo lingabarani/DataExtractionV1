@@ -1,0 +1,125 @@
+# Acquisition is default-deny. Enable a source only after rights, endpoint,
+# credentials, adapter behavior, and operational limits have been reviewed.
+sources:
+  denue:
+    name: INEGI DENUE API
+    description: Establishment API; requires DENUE_API_TOKEN.
+    category: api
+    type: api
+    source_type: official_api
+    integration_status: existing_adapter_requires_review
+    token_env: DENUE_API_TOKEN
+    max_records_per_run: 50000
+    url: https://www.inegi.org.mx/servicios/api_denue.html
+    enabled: false
+  denue_bulk:
+    name: INEGI DENUE bulk
+    description: Official state and sector downloads; local CSV import only.
+    category: api
+    type: file
+    source_type: official_bulk
+    integration_status: existing_adapter_requires_review
+    max_records_per_run: 50000
+    url: https://www.inegi.org.mx/app/descarga/default.html
+    enabled: false
+  zenodo_denue_duckdb:
+    name: DENUE historical DuckDB dataset
+    description: Third-party historical snapshot; record, license, and schema unverified.
+    category: api
+    type: file
+    source_type: third_party_dataset
+    integration_status: catalog_only
+    url: https://zenodo.org/records/19841537
+    enabled: false
+  datos_gob:
+    name: datos.gob.mx catalog
+    description: Dataset discovery, not a company-record feed.
+    category: api
+    type: api
+    source_type: official_catalog
+    integration_status: catalog_only
+    url: https://datos.gob.mx/
+    enabled: false
+  siem:
+    name: SIEM dataset
+    description: Resource URL and rights require verification.
+    category: api
+    type: csv
+    source_type: official_bulk
+    integration_status: existing_adapter_requires_review
+    url: https://www.datos.gob.mx/dataset/sistema_informacion_empresarial_mexicano
+    enabled: false
+  zenodo_mexico_companies:
+    name: Mexico companies historical dataset
+    description: Third-party snapshot; record, license, and schema unverified.
+    category: api
+    type: file
+    source_type: third_party_dataset
+    integration_status: catalog_only
+    url: https://zenodo.org/records/14844537
+    enabled: false
+  banxico_sie:
+    name: Banxico SIE
+    description: Economic time-series reference data, not company records.
+    category: api
+    type: api
+    source_type: reference_data
+    integration_status: catalog_only
+    token_env: BANXICO_SIE_TOKEN
+    url: https://www.banxico.org.mx/SieAPIRest/service/v1/token
+    enabled: false
+  sat:
+    name: SAT
+    description: Restricted tax services; requires authorized e.firma workflow.
+    category: api
+    type: api
+    source_type: restricted_service
+    integration_status: catalog_only
+    url: https://www.sat.gob.mx/
+    enabled: false
+  sepomex:
+    name: SEPOMEX postal catalog
+    description: Reference data only; official catalog disallows commercialization.
+    category: api
+    type: file
+    source_type: reference_data
+    integration_status: catalog_only
+    url: https://www.correosdemexico.gob.mx/SSLServicios/ConsultaCP/CodigoPostal_Exportar.aspx
+    enabled: false
+  rpc:
+    name: SIGER 2.0 / RPC
+    description: No automated bulk acquisition or scraping.
+    category: scraping
+    type: directory
+    source_type: restricted_service
+    integration_status: prohibited_bulk
+    is_bulk_enabled: false
+    url: https://rpc.economia.gob.mx/siger2
+    enabled: false
+  companydata:
+    name: CompanyData.com
+    description: Commercial provider; contract and API specification required.
+    category: api
+    type: api
+    source_type: commercial
+    integration_status: catalog_only
+    url: https://companydata.com/
+    enabled: false
+  syntage:
+    name: Syntage
+    description: Commercial provider; contract, consent, and API specification required.
+    category: api
+    type: api
+    source_type: commercial
+    integration_status: catalog_only
+    url: https://docs.syntage.com/
+    enabled: false
+  knowyourcustomer:
+    name: Know Your Customer
+    description: Commercial KYC service; contract and API specification required.
+    category: api
+    type: api
+    source_type: commercial
+    integration_status: catalog_only
+    url: https://knowyourcustomer.com/
+    enabled: false

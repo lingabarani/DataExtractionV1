@@ -45,7 +45,7 @@ class SourceRegistry:
     def load(self) -> None:
         """Loads and parses source configurations from YAML."""
         if not self.config_path.exists():
-            logger.warn(f"Source configuration file not found at {self.config_path}, using defaults")
+            logger.warn(f"Source configuration file not found at {self.config_path}; no sources available")
             return
 
         with open(self.config_path, "r", encoding="utf-8") as f:
@@ -55,13 +55,15 @@ class SourceRegistry:
         raw_sources = data.get("sources", {})
 
         for source_key, cfg in raw_sources.items():
+            if cfg.get("enabled", False) and cfg.get("integration_status") in {"catalog_only", "prohibited_bulk"}:
+                raise ValueError(f"Mexico source {source_key} has no approved acquisition adapter")
             category_val = cfg.get("category", "api" if cfg.get("type") in ("api", "csv", "json") else "scraping")
             source_type_val = cfg.get("source_type", "official_api" if category_val == "api" else "public_directory")
 
             self.sources[source_key] = SourceConfig(
                 name=cfg.get("name", source_key),
                 description=cfg.get("description", ""),
-                enabled=cfg.get("enabled", True),
+                enabled=cfg.get("enabled", False),
                 type=cfg.get("type", "csv"),
                 category=category_val,
                 source_type=source_type_val,

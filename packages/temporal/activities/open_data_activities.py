@@ -427,3 +427,198 @@ async def run_datagov_extraction_activity(args: dict) -> dict:
         "postgres_inserted": pg_inserted,
         "status": "SUCCESS",
     }
+
+
+# ── Activity 9: Unified Streaming Bulk Download ──────────────────────────────
+
+@activity.defn(name="run_bulk_download")
+async def run_bulk_download_activity(args: dict) -> dict:
+    """
+    Executes a resumable, checksum-verified streaming bulk download with
+    persistent checkpointing in `raw_dataextraction.bulk_download_checkpoints`.
+    """
+    from packages.infrastructure.bulk_downloader import UnifiedBulkDownloader, BULK_SOURCE_SPECS
+
+    source_id = str(args["source_id"])
+    url = str(args.get("url") or BULK_SOURCE_SPECS[source_id].default_url)
+    dest_path = Path(args["dest_path"])
+    dataset_version = str(args.get("dataset_version", "latest"))
+    expected_sha256 = args.get("expected_sha256")
+    force = bool(args.get("force", False))
+
+    if bool(args.get("dry_run", False)):
+        return {"source": source_id, "mode": "dry_run", "url": url, "status": "SUCCESS"}
+
+    conn = _get_pg_conn()
+    try:
+        downloader = UnifiedBulkDownloader(conn=conn)
+        _safe_heartbeat(f"Downloading bulk archive for {source_id}")
+        res = downloader.download(
+            source_id=source_id,
+            url=url,
+            dest_path=dest_path,
+            dataset_version=dataset_version,
+            expected_sha256=expected_sha256,
+            force=force,
+            progress_callback=lambda b, t: _safe_heartbeat(f"{source_id}: {b}/{t or '?'} bytes"),
+        )
+        return {
+            "source": res.source_id,
+            "dataset_version": res.dataset_version,
+            "local_path": str(res.local_path),
+            "bytes_downloaded": res.bytes_downloaded,
+            "sha256": res.sha256,
+            "resumed": res.resumed,
+            "skipped_cached": res.skipped_cached,
+            "status": "SUCCESS",
+        }
+    finally:
+        _release_pg_conn(conn)
+
+
+# ── Activity 10: INEGI DENUE Bulk PostgreSQL Ingestion ───────────────────────
+
+@activity.defn(name="run_denue_bulk_ingestion")
+async def run_denue_bulk_ingestion_activity(args: dict) -> dict:
+    """
+    Streams an INEGI DENUE bulk CSV/ZIP archive directly into canonical
+    PostgreSQL staging and observation provenance tables.
+    """
+    from packages.scrapers.mexico.storage.denue_postgres_writer import DenuePostgresWriter
+
+    source_path = Path(args["source_path"])
+    dataset_version = str(args.get("dataset_version", "latest"))
+    batch_size = int(args.get("batch_size", 500))
+    limit = int(args["limit"]) if args.get("limit") is not None else None
+
+    if bool(args.get("dry_run", False)):
+        return {"source": "MX:denue_bulk", "mode": "dry_run", "source_path": str(source_path), "status": "SUCCESS"}
+
+    conn = _get_pg_conn()
+    if not conn:
+        raise RuntimeError("PostgreSQL connection unavailable for DENUE bulk ingestion")
+
+    try:
+        writer = DenuePostgresWriter(
+            conn,
+            batch_size=batch_size,
+            tenant_id=str(args.get("tenant_id", "default")),
+            dataset_version=dataset_version,
+        )
+        stats = writer.ingest_file(
+            source_path,
+            limit=limit,
+            artifact_ref=args.get("artifact_ref"),
+            source_url=args.get("source_url"),
+            progress_callback=lambda n: _safe_heartbeat(f"DENUE ingested {n} rows"),
+        )
+        return {
+            "source": "MX:denue_bulk",
+            "dataset_version": stats.dataset_version,
+            "total_rows_read": stats.total_rows_read,
+            "valid_rows": stats.valid_rows,
+            "skipped_invalid": stats.skipped_invalid_id_or_name,
+            "upserted_staging": stats.upserted_staging,
+            "recorded_observations": stats.recorded_observations,
+            "status": "SUCCESS",
+        }
+    finally:
+        _release_pg_conn(conn)
+
+
+# ── Activity 11-13: Unified MCP Lookup, Enrichment & Health Check ────────────
+
+@activity.defn(name="run_mcp_lookup")
+async def run_mcp_lookup_activity(args: dict) -> dict:
+    """
+    Executes a targeted MCP tool lookup inside a Temporal activity, normalizes
+    the response to the canonical raw observation contract, and records DLQ on failure.
+    """
+    from packages.mcp_integration.client import get_mcp_client_manager
+    from packages.mcp_integration.contracts import McpInvocationRequest, normalize_mcp_to_raw_observation
+
+    server_id = str(args["server_id"])
+    tool_name = str(args["tool_name"])
+    external_id = str(args["external_id"])
+    arguments = dict(args.get("arguments") or {})
+    tenant_id = str(args.get("tenant_id", "default"))
+
+    if bool(args.get("dry_run", False)):
+        return {"server_id": server_id, "tool_name": tool_name, "mode": "dry_run", "status": "SUCCESS"}
+
+    _safe_heartbeat(f"Invoking MCP {server_id}.{tool_name}")
+    mgr = get_mcp_client_manager()
+    conn = _get_pg_conn()
+    try:
+        res = await mgr.invoke(
+            McpInvocationRequest(
+                server_id=server_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                tenant_id=tenant_id,
+                actor_id=args.get("actor_id"),
+                trace_id=args.get("trace_id"),
+            ),
+            conn=conn,
+        )
+        obs = normalize_mcp_to_raw_observation(
+            result=res,
+            external_id=external_id,
+            classification_system=args.get("classification_system"),
+            classification_code=args.get("classification_code"),
+        )
+        return {
+            "status": "SUCCESS",
+            "server_id": server_id,
+            "tool_name": tool_name,
+            "trace_id": res.trace_id,
+            "latency_ms": res.latency_ms,
+            "observation": obs,
+        }
+    except Exception as exc:
+        try:
+            from packages.infrastructure.dead_letter_queue import record_dead_letter
+            record_dead_letter(
+                source_name=f"MCP:{server_id}",
+                raw_payload={"tool_name": tool_name, "arguments": arguments, "external_id": external_id},
+                error_message=str(exc),
+            )
+        except Exception:
+            pass
+        raise
+    finally:
+        _release_pg_conn(conn)
+
+
+@activity.defn(name="run_mcp_enrichment")
+async def run_mcp_enrichment_activity(args: dict) -> dict:
+    """
+    Deterministic Stage 2 MCP attribute enrichment activity (does not require an LLM).
+    Routes targeted lookups when an approved MCP server is enabled.
+    """
+    from packages.mcp_integration.acquisition_router import AcquisitionContext, AcquisitionStrategyRouter
+    from packages.mcp_integration.contracts import AcquisitionStrategy
+
+    router = AcquisitionStrategyRouter()
+    strategy = router.select(
+        AcquisitionContext(
+            source_id=str(args.get("source_id", "SEC_EDGAR")),
+            operation="targeted_lookup",
+            estimated_records=1,
+            mcp_server_id=args.get("server_id"),
+            has_direct_api=bool(args.get("has_direct_api", True)),
+        )
+    )
+    if strategy != AcquisitionStrategy.MCP_TOOL:
+        return {"status": "ROUTED_TO_DIRECT_API", "strategy": strategy.value}
+    return await run_mcp_lookup_activity(args)
+
+
+@activity.defn(name="run_mcp_health_check")
+async def run_mcp_health_check_activity(args: dict) -> dict:
+    """Checks MCP server connectivity and allowlisted tool discovery."""
+    from packages.mcp_integration.client import get_mcp_client_manager
+
+    server_id = str(args["server_id"])
+    _safe_heartbeat(f"Checking MCP health for {server_id}")
+    return await get_mcp_client_manager().check_health(server_id)

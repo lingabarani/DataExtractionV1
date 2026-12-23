@@ -44,7 +44,14 @@ class BLSClient:
         try:
             resp = self.session.post(self.BASE_URL, json=payload, timeout=self.timeout)
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            if data.get("status") == "REQUEST_NOT_PROCESSED":
+                msgs = "; ".join(str(m) for m in (data.get("message") or []))
+                if "invalid" in msgs.lower() or "key" in msgs.lower():
+                    logger.error("BLS API rejected credential (no retry): %s", msgs[:200])
+                else:
+                    logger.warning("BLS API request not processed: %s", msgs[:200])
+            return data
         except requests.RequestException as e:
             logger.error("BLS API request failed: %s", e)
             return {"status": "REQUEST_FAILED", "message": [str(e)], "Results": {}}

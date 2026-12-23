@@ -103,52 +103,41 @@ def _get_latest_npi_url():
 
 
 def download_npi_zip(output_dir: Path) -> Path:
-    """Download the NPI bulk ZIP file if not already present."""
+    """Download the NPI bulk ZIP file using UnifiedBulkDownloader with Range resume and ZIP validation."""
+    from packages.infrastructure.bulk_downloader import UnifiedBulkDownloader, safe_validate_zip
+
     output_dir.mkdir(parents=True, exist_ok=True)
     zip_path = output_dir / "npi_bulk.zip"
-
-    if zip_path.exists() and zip_path.stat().st_size > 1_000_000:
-        print(f"  [+] Using cached ZIP: {zip_path} ({zip_path.stat().st_size/1e6:.0f} MB)")
-        return zip_path
-
     timeout_sec = int(config_manager.get_registry_config().get("cms_download_timeout_seconds", 180))
     url = _get_latest_npi_url()
-    print(f"  [*] Downloading NPI bulk file from:\n      {url}")
-    print(f"      This is ~900 MB — may take several minutes (timeout={timeout_sec}s)...")
+    downloader = UnifiedBulkDownloader(timeout=(10.0, float(timeout_sec)))
 
+    print(f"  [*] Downloading NPI bulk file via UnifiedBulkDownloader:\n      {url}")
     try:
-        r = http_client.get(url, stream=True, timeout=timeout_sec)
-        if r.status_code != 200:
-            print(f"  [!] Primary URL failed ({r.status_code}), trying fallback...")
-            r = http_client.get(NPI_FALLBACK_URL, stream=True, timeout=timeout_sec)
-        r.raise_for_status()
+        res = downloader.download(
+            source_id="cms_npi",
+            url=url,
+            dest_path=zip_path,
+            dataset_version=datetime.now(timezone.utc).strftime("%Y-%m"),
+        )
+    except Exception:
+        print("  [!] Primary URL failed, trying fallback...")
+        res = downloader.download(
+            source_id="cms_npi",
+            url=NPI_FALLBACK_URL,
+            dest_path=zip_path,
+            dataset_version=datetime.now(timezone.utc).strftime("%Y-%m"),
+        )
 
-        total = int(r.headers.get("content-length", 0))
-        downloaded = 0
-        with open(zip_path, "wb") as f:
-            for chunk in r.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if total:
-                        pct = downloaded / total * 100
-                        mb  = downloaded / 1e6
-                        print(f"\r  Downloading... {mb:.0f} MB / {total/1e6:.0f} MB ({pct:.0f}%)",
-                              end="", flush=True)
-        print(f"\n  [+] Downloaded: {zip_path} ({downloaded/1e6:.0f} MB)")
-        return zip_path
-    except Exception as e:
-        if zip_path.exists():
-            try:
-                zip_path.unlink()
-            except Exception:
-                pass
-        print(f"  [!] Download failed: {e}")
-        raise
+    safe_validate_zip(res.local_path)
+    print(f"  [+] Verified ZIP: {res.local_path} ({res.bytes_downloaded/1e6:.0f} MB, cached={res.skipped_cached}, resumed={res.resumed})")
+    return res.local_path
 
 
 def _row_to_lead(row: dict) -> dict | None:
     """Convert one NPI CSV row into a us_leads-compatible dict."""
+    if _clean(row.get("NPI Deactivation Date")) and not _clean(row.get("NPI Reactivation Date")):
+        return None
     entity = _clean(row.get("Entity Type Code", ""))
 
     if entity == "1":

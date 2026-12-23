@@ -187,7 +187,20 @@ async def run_website_verification_activity(
 
     for idx, c in enumerate(candidates, 1):
         domain = c.get("domain")
-        raw_url = c.get("website") or f"https://{domain}"
+        raw_url = c.get("website")
+        if not raw_url:
+            try:
+                from packages.scrapers.google_maps.src.gmaps_scraper.website.discovery import (
+                    build_default_website_discoverer,
+                )
+                discovered_url, _disc_method = await build_default_website_discoverer().discover_candidate(c)
+                if discovered_url:
+                    raw_url = discovered_url
+                    c["website"] = discovered_url
+                    c["discovery_method"] = _disc_method
+            except Exception as disc_exc:
+                logger.debug("Website discovery fallback skipped for %s: %s", domain, disc_exc)
+        raw_url = raw_url or f"https://{domain}"
         if not raw_url.startswith(("http://", "https://")):
             raw_url = f"https://{domain}"
 
@@ -495,6 +508,25 @@ async def run_website_crawl_and_enrichment_activity(
             stats["taxonomy_classified"] = stats.get("taxonomy_classified", 0) + (1 if naics_res.matched else 0)
             stats["last_overall_confidence"] = _overall_conf
             resolved_industry = naics_res.primary_industry if naics_res.matched else prof.get("industry")
+            # Optional Pydantic-validated Ollama structured enrichment (no fabrication if unavailable)
+            if overview and os.getenv("OLLAMA_ENABLED", "false").lower() == "true":
+                try:
+                    from pydantic import BaseModel as _BaseModel
+                    from packages.infrastructure.ollama_client import OllamaClient
+
+                    class _Stage2EnrichmentSchema(_BaseModel):
+                        primary_industry: Optional[str] = None
+                        summary: Optional[str] = None
+
+                    llm_res = await OllamaClient().generate_structured(
+                        prompt=f"Extract verified industry and 1-sentence summary strictly from:\n{overview[:1500]}",
+                        response_model=_Stage2EnrichmentSchema,
+                    )
+                    if llm_res and llm_res.get("primary_industry") and not resolved_industry:
+                        resolved_industry = str(llm_res["primary_industry"])
+                        stats["ollama_enriched"] = stats.get("ollama_enriched", 0) + 1
+                except Exception as llm_exc:
+                    logger.debug("Ollama structured enrichment skipped for %s: %s", domain, llm_exc)
             if overview and company_id:
                 profile_updates.append((company_id, overview, resolved_industry))
 

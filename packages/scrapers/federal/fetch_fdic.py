@@ -22,6 +22,7 @@ import io
 import json
 import sys
 import time
+from typing import Optional
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path

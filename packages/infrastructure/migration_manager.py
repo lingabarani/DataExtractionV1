@@ -21,10 +21,13 @@ _REPO_ROOT = _CURRENT_DIR.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+_PACKAGED_MIGRATIONS_DIR = _CURRENT_DIR / "migrations"
+_LEGACY_MIGRATIONS_DIR = _REPO_ROOT / "data" / "migrations" / "onprem-postgres"
+# Prefer the version-controlled migration set. Local data/ is ignored and can be stale.
 _MIGRATIONS_DIR = (
-    _REPO_ROOT / "data" / "migrations" / "onprem-postgres"
-    if (_REPO_ROOT / "data" / "migrations" / "onprem-postgres").exists()
-    else _CURRENT_DIR / "migrations"
+    _PACKAGED_MIGRATIONS_DIR
+    if _PACKAGED_MIGRATIONS_DIR.is_dir()
+    else _LEGACY_MIGRATIONS_DIR
 )
 
 from packages.infrastructure.db_connector import DATABASE_TYPE, get_connection, release_connection

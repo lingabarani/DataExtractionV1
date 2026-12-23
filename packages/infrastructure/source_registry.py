@@ -81,6 +81,60 @@ class UnifiedSourceEntry:
     rate_limit_rps: Optional[float] = None
     description: str = ""
     approval_reference: Optional[str] = None
+    source_classification: str = "business_discovery"
+
+
+_SOURCE_CLASSIFICATIONS: Dict[str, str] = {
+    "CENSUS_CBP": "statistical_reference",
+    "BLS": "statistical_reference",
+    "BEA": "statistical_reference",
+    "EIA": "statistical_reference",
+    "USGS": "statistical_reference",
+    "MX:banxico_sie": "statistical_reference",
+    "MX:sepomex": "statistical_reference",
+    "MX:datos_gob": "statistical_reference",
+    "USASPENDING": "company_enrichment",
+    "PROPUBLICA_990": "company_enrichment",
+    "OPENFDA": "compliance_regulatory",
+    "MX:sat": "restricted_unsupported",
+    "MX:rpc": "restricted_unsupported",
+    "OPENCORPORATES": "entity_resolution_reference",
+}
+
+
+def resolve_credential_status(entry: UnifiedSourceEntry) -> Dict[str, object]:
+    """
+    Checks credential presence without ever returning raw secret values.
+    Supports CENSUS_API_KEY / CENSUS_DATA_API_KEY backward compatibility
+    and SEC_USER_AGENT explicit config_manager fallback.
+    """
+    import os
+
+    env_name = entry.api_key_env
+    if not env_name:
+        return {"credential_env": None, "configured": not entry.requires_key, "masked": None}
+
+    candidates = [env_name]
+    if env_name in ("CENSUS_API_KEY", "CENSUS_DATA_API_KEY"):
+        candidates = ["CENSUS_API_KEY", "CENSUS_DATA_API_KEY"]
+
+    val = ""
+    for cand in candidates:
+        v = (os.getenv(cand) or "").strip()
+        if v:
+            val = v
+            break
+
+    if not val and env_name == "SEC_USER_AGENT":
+        from packages.infrastructure.config_manager import config_manager
+        val = config_manager.get_sec_user_agent()
+
+    if not val:
+        return {"credential_env": env_name, "configured": False, "masked": None}
+    masked = "****" if len(val) <= 4 else f"****{val[-4:]}"
+    if env_name == "SEC_USER_AGENT":
+        masked = "CONFIGURED_IDENTITY"
+    return {"credential_env": env_name, "configured": True, "masked": masked}
 
 
 def _load_us_enrichment_sources() -> List[UnifiedSourceEntry]:
@@ -102,6 +156,7 @@ def _load_us_enrichment_sources() -> List[UnifiedSourceEntry]:
                 api_key_env=src.api_key_env,
                 rate_limit_rps=src.rate_limit_rps,
                 description=src.description,
+                source_classification=_SOURCE_CLASSIFICATIONS.get(src.key, "business_discovery"),
             )
         )
     return entries
@@ -164,6 +219,7 @@ def _load_mexico_sources(config_path: Path = MEXICO_SOURCES_YAML) -> List[Unifie
                 api_key_env=cfg.get("token_env"),
                 rate_limit_rps=cfg.get("rate_limit_per_second"),
                 description=str(cfg.get("description", "")),
+                source_classification=_SOURCE_CLASSIFICATIONS.get(f"MX:{key}", "business_discovery"),
             )
         )
     return entries
@@ -284,6 +340,7 @@ __all__ = [
     "get_source_registry_index",
     "get_source_entry",
     "resolve_source_id",
+    "resolve_credential_status",
     "require_source_enabled",
     "get_enabled_sources",
     "get_registry_summary",

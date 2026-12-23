@@ -50,3 +50,4 @@ No live database schema changes were executed.
 - `src/gmaps_scraper/web/app.py` (1,293 LOC legacy embedded web UI) — retire after confirming `apps/admin-portal` `/map-extraction` parity and migrating `tests/unit/gmaps/test_web.py`.
 - `SafeWebsiteCrawler` / `WebsiteExtractor` (still imported by `leads_router.py` and `website_intelligence_activities.py`) — extract to `packages/enrichment/` or `packages/infrastructure/` in a follow-up PR.
 - Actual live Google Maps scraping remains disabled (`default_deny`) until source-rights approval is recorded.
+

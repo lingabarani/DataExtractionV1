@@ -113,3 +113,64 @@ def parse_place_details_response(raw_text: str, cid: str) -> Dict[str, Any]:
                         })
 
     return details
+
+
+def parse_place_details_with_status(raw_text: str, cid: str) -> Dict[str, Any]:
+    """
+    Parses place details RPC response and attaches honest `section_statuses` and
+    `unavailable_fields` so downstream consumers distinguish extracted values,
+    absent fields, unsupported sections, malformed payloads, and blocked responses.
+    """
+    from .search import detect_block_signal
+
+    sections = (
+        "business_profile",
+        "operating_hours",
+        "attributes",
+        "photos",
+        "popular_times",
+        "services_products",
+    )
+    if detect_block_signal(raw_text):
+        return {
+            "cid": cid,
+            "section_statuses": {s: "blocked" for s in sections},
+            "unavailable_fields": list(sections),
+        }
+
+    clean = strip_google_xssi_prefix(raw_text)
+    try:
+        json.loads(clean)
+    except Exception:
+        return {
+            "cid": cid,
+            "section_statuses": {s: "parse_error" for s in sections},
+            "unavailable_fields": list(sections),
+        }
+
+    details = parse_place_details_response(raw_text, cid)
+    if not details:
+        return {
+            "cid": cid,
+            "section_statuses": {s: "not_present" for s in sections},
+            "unavailable_fields": list(sections),
+        }
+
+    has_profile = any(k in details for k in ("timezone", "claimed_status", "rating", "review_count"))
+    section_statuses: Dict[str, str] = {
+        "business_profile": "extracted" if has_profile else "not_present",
+        "operating_hours": "extracted" if details.get("hours") else "not_present",
+        "attributes": "extracted" if details.get("attributes") else "not_present",
+        "photos": "extracted" if details.get("photos") else "not_present",
+        "popular_times": "unsupported",
+        "services_products": "unsupported",
+    }
+    unavailable_fields = [k for k, v in section_statuses.items() if v != "extracted"]
+    for scalar in ("timezone", "claimed_status", "rating", "review_count", "photo_thumbnail"):
+        if scalar not in details:
+            unavailable_fields.append(scalar)
+
+    details["section_statuses"] = section_statuses
+    details["unavailable_fields"] = unavailable_fields
+    return details
+

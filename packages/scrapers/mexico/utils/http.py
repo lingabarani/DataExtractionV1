@@ -42,9 +42,10 @@ class HttpClient:
         params: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
         timeout: Optional[int] = None,
+        allow_redirects: bool = True,
     ) -> requests.Response:
         """Performs a GET request with retry logic."""
-        return self._request_with_retry("GET", url, params=params, headers=headers, timeout=timeout)
+        return self._request_with_retry("GET", url, params=params, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
 
     def post(
         self,
@@ -122,7 +123,7 @@ class HttpClient:
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
                 attempt += 1
                 if attempt > self.max_retries:
-                    logger.error("HTTP request failed after max retries", url=self._sanitize_url(url), error=str(e))
+                    logger.error("HTTP request failed after max retries", url=self._sanitize_url(url), error=type(e).__name__)
                     raise
                 sleep_time = (self.backoff_factor ** attempt) + random.uniform(0.5, 1.5)
                 logger.warn("HTTP connection error, retrying", url=self._sanitize_url(url), attempt=attempt, retry_in_seconds=sleep_time)
@@ -133,6 +134,9 @@ class HttpClient:
     @staticmethod
     def _sanitize_url(url: str) -> str:
         """Removes query parameters containing potential tokens for clean logging."""
+        if "/app/api/denue/v1/consulta/" in url.lower():
+            base, separator, query = url.partition("?")
+            url = f"{base.rsplit('/', 1)[0]}/***" + (f"?{query}" if separator else "")
         if "?" in url:
             base, query = url.split("?", 1)
             sanitized_params = []

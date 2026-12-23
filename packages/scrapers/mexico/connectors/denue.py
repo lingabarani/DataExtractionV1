@@ -6,7 +6,6 @@ Supports official INEGI REST API v1.0, downloadable bulk files (CSV/ZIP), and lo
 import os
 import re
 import csv
-import json
 import zipfile
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -49,22 +48,22 @@ class DenueConnector(SourceConnector):
 
     def fetch(self, limit: Optional[int] = None) -> List[RawSourcePayload]:
         """
-        Fetches records via bulk raw files in data/raw/ or official DENUE REST API.
-        If no bulk file and API fails, falls back to local sample fixture.
+        Fetches bounded local bulk CSV records or queries the DENUE API, by source type.
         """
         raw_payloads: List[RawSourcePayload] = []
-        target_limit = limit if limit is not None else 10_000_000
+        max_records = int(self.config.raw_config.get("max_records_per_run", 50_000))
+        if max_records < 1:
+            raise ValueError("DENUE max_records_per_run must be positive")
+        target_limit = limit if limit is not None else max_records
+        if target_limit < 1 or target_limit > max_records:
+            raise ValueError(f"DENUE limit must be between 1 and {max_records}")
 
-        # 1. Check for raw bulk CSV files in data/raw/denue/ or data/raw/
+        # Bulk source reads only the dedicated local directory.
         raw_denue_dir = settings.RAW_DATA_DIR / "denue"
-        raw_candidates = []
-        if raw_denue_dir.exists():
-            raw_candidates.extend(list(raw_denue_dir.glob("*.csv")))
-        raw_candidates.extend(list(settings.RAW_DATA_DIR.glob("*denue*.csv")))
-        raw_candidates.extend(list(settings.RAW_DATA_DIR.glob("*bulk*.csv")))
+        raw_candidates = list(raw_denue_dir.glob("*.csv")) if self.config.type == "file" and raw_denue_dir.exists() else []
 
-        # Sort by file size descending so the full dataset (e.g. 13.6MB 30k+ records) is read first
-        raw_candidates = sorted(list(set(raw_candidates)), key=lambda p: p.stat().st_size, reverse=True)
+        # Stable ordering keeps bounded runs reproducible.
+        raw_candidates = sorted(raw_candidates, key=lambda p: p.name)
 
         if raw_candidates:
             for bulk_csv_path in raw_candidates:
@@ -88,13 +87,11 @@ class DenueConnector(SourceConnector):
                         )
             return raw_payloads
 
-        # 2. Check if local test fixture exists and limit is small (e.g. unit tests)
-        fixture_path = settings.PROJECT_ROOT / "tests" / "fixtures" / "sample_denue.json"
-        if not fixture_path.exists():
-            fixture_path = settings.PROJECT_ROOT / "tests" / "mexico_b2b" / "fixtures" / "sample_denue.json"
+        if self.config.type == "file":
+            raise FileNotFoundError(f"No DENUE CSV found in {raw_denue_dir}")
 
-        # 3. Attempt API Query if token is configured
-        try:
+        # Query the API only for the API source. Never substitute test fixtures.
+        if self.config.type == "api":
             token = self._get_api_token_or_fail()
             batch_size = min(target_limit, 50)
             reg_start = 1
@@ -109,7 +106,12 @@ class DenueConnector(SourceConnector):
                 url = f"{base_url}/{endpoint}/{condition}/{state_code}/0/{act_code}/{reg_start}/{reg_end}/{token}"
                 
                 logger.info("Querying INEGI DENUE API", start=reg_start, end=reg_end)
-                response = self.http_client.get(url)
+                try:
+                    response = self.http_client.get(url, allow_redirects=False)
+                    if response.is_redirect:
+                        raise RuntimeError("DENUE API redirected unexpectedly")
+                except Exception:
+                    raise RuntimeError("DENUE API request failed") from None
                 data = response.json()
 
                 if not data or not isinstance(data, list):
@@ -142,24 +144,8 @@ class DenueConnector(SourceConnector):
 
                 reg_start += batch_size
 
-        except (ValueError, Exception) as e:
-            if fixture_path.exists():
-                logger.warn(f"INEGI DENUE API notice ({type(e).__name__}); falling back to sample fixture from {fixture_path.name}")
-                with open(fixture_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                for item in data[:target_limit]:
-                    item_id = str(item.get("CLEE") or item.get("Id") or len(raw_payloads) + 1)
-                    raw_payloads.append(
-                        RawSourcePayload(
-                            source="DENUE",
-                            source_record_id=item_id,
-                            source_url="local_fixture://denue",
-                            raw_data=item,
-                            raw_hash=sha256_dict(item),
-                        )
-                    )
-            else:
-                raise e
+        else:
+            raise ValueError("DENUE source type must be 'api' or 'file'")
 
         return raw_payloads
 
@@ -286,3 +272,47 @@ class DenueConnector(SourceConnector):
             last_verified_at=provenance.retrieved_at,
         )
         return company
+
+    def stream_bulk(
+        self,
+        limit: Optional[int] = None,
+        source_path: Optional[Path] = None,
+    ):
+        """
+        Constant-memory generator yielding `RawSourcePayload` objects from
+        local DENUE CSV or ZIP archives via `iter_denue_csv_rows`.
+        """
+        from ..storage.denue_postgres_writer import iter_denue_csv_rows
+
+        if source_path is not None:
+            candidates = [Path(source_path)]
+        else:
+            raw_denue_dir = settings.RAW_DATA_DIR / "denue"
+            candidates = (
+                sorted(
+                    [*raw_denue_dir.glob("*.csv"), *raw_denue_dir.glob("*.zip")],
+                    key=lambda p: p.name,
+                )
+                if raw_denue_dir.exists()
+                else []
+            )
+
+        if not candidates:
+            raise FileNotFoundError("No DENUE CSV/ZIP files found for streaming bulk ingestion")
+
+        yielded = 0
+        for bulk_path in candidates:
+            for member_name, row_idx, row in iter_denue_csv_rows(bulk_path):
+                if limit is not None and yielded >= limit:
+                    return
+                row_id = str(row.get("clee") or row.get("CLEE") or row.get("id") or row.get("Id") or "").strip()
+                if not row_id:
+                    continue
+                yielded += 1
+                yield RawSourcePayload(
+                    source="DENUE",
+                    source_record_id=row_id,
+                    source_url=f"file://{bulk_path.name}#{member_name}:{row_idx}",
+                    raw_data=dict(row),
+                    raw_hash=sha256_dict(row),
+                )

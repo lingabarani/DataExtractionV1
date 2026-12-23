@@ -23,8 +23,10 @@ from packages.infrastructure.source_registry import (
     SourceNotEnabledError,
     SourceNotFoundError,
     get_registry_summary,
+    get_source_entry,
     load_unified_source_registry,
     require_source_enabled,
+    resolve_credential_status,
 )
 
 logger = logging.getLogger("dataextraction.api.extraction")
@@ -157,10 +159,34 @@ def list_extraction_sources(
                 "name": e.name,
                 "country": e.country,
                 "channel": e.channel,
+                "source_classification": e.source_classification,
                 "enabled": e.enabled,
                 "approval_status": e.approval_status,
                 "registry_origin": e.registry_origin,
+                "rate_limit_rps": e.rate_limit_rps,
+                **resolve_credential_status(e),
             }
             for e in entries
         ],
+    }
+
+
+@router.get("/sources/{source_id}/status")
+def get_single_source_status(
+    source_id: str,
+    _admin: UserPrincipal = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Return masked credential & policy readiness for a single registered source."""
+    entry = get_source_entry(source_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown source '{source_id}'")
+    return {
+        "source_id": entry.source_id,
+        "name": entry.name,
+        "country": entry.country,
+        "channel": entry.channel,
+        "source_classification": entry.source_classification,
+        "enabled": entry.enabled,
+        "approval_status": entry.approval_status,
+        **resolve_credential_status(entry),
     }

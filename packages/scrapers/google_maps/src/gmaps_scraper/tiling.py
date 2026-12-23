@@ -190,7 +190,8 @@ def generate_region_grid_tiles(
     task_id: str,
     run_id: str,
     step_deg: float = 0.5,
-    max_tiles_per_region: int = 5000
+    max_tiles_per_region: int = 5000,
+    clip_to_polygon: bool = True,
 ) -> List[GeoTile]:
     """
     Generates a deterministic set of root geographic tiles covering the verified
@@ -218,10 +219,27 @@ def generate_region_grid_tiles(
 
         cur_lat = bbox.min_lat + (eff_step / 2.0)
         y_idx = 0
-        while cur_lat <= bbox.max_lat + (eff_step * 0.25):
+        while (cur_lat - eff_step / 2.0) < bbox.max_lat:
             cur_lng = bbox.min_lng + (eff_step / 2.0)
             x_idx = 0
-            while cur_lng <= bbox.max_lng + (eff_step * 0.25):
+            while (cur_lng - eff_step / 2.0) < bbox.max_lng:
+                min_lat = round(cur_lat - eff_step / 2.0, 6)
+                max_lat = round(cur_lat + eff_step / 2.0, 6)
+                min_lng = round(cur_lng - eff_step / 2.0, 6)
+                max_lng = round(cur_lng + eff_step / 2.0, 6)
+                if clip_to_polygon:
+                    from .geo.boundaries import point_in_region_boundary
+                    sample_pts = (
+                        (cur_lat, cur_lng),
+                        (min_lat, min_lng),
+                        (min_lat, max_lng),
+                        (max_lat, min_lng),
+                        (max_lat, max_lng),
+                    )
+                    if not any(point_in_region_boundary(cc, rc, slat, slng) for slat, slng in sample_pts):
+                        cur_lng += eff_step
+                        x_idx += 1
+                        continue
                 tile_id = f"t_{cc.lower()}_{rc.lower()}_{cat_slug}_p{part_idx}_y{y_idx}_x{x_idx}"
                 tile = GeoTile(
                     tile_id=tile_id,
@@ -231,10 +249,10 @@ def generate_region_grid_tiles(
                     country_code=cc,
                     region_code=rc,
                     category=category,
-                    min_lat=round(cur_lat - eff_step / 2.0, 6),
-                    max_lat=round(cur_lat + eff_step / 2.0, 6),
-                    min_lng=round(cur_lng - eff_step / 2.0, 6),
-                    max_lng=round(cur_lng + eff_step / 2.0, 6),
+                    min_lat=min_lat,
+                    max_lat=max_lat,
+                    min_lng=min_lng,
+                    max_lng=max_lng,
                     center_lat=round(cur_lat, 6),
                     center_lng=round(cur_lng, 6),
                     span_deg=round(eff_step, 6),

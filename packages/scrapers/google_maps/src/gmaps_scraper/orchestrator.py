@@ -1525,13 +1525,49 @@ class PipelineOrchestrator:
                                 raw_store = GoogleMapsRawStore(
                                     base_dir=getattr(self.config, "raw_data_dir", "data/raw")
                                 )
-                                raw_store.persist_raw_payload(
+                                artifact_path, _raw_sha = raw_store.persist_raw_payload(
                                     run_id=str(eff_task_id),
                                     section="search_rpc",
                                     external_id=f"{tile.tile_id}_p{page_idx + 1}",
                                     payload=resp.text,
                                     http_status=http_status,
                                 )
+                                from packages.infrastructure.raw_observation import build_raw_observation
+                                _obs = build_raw_observation(
+                                    source_id="GOOGLE_MAPS_PLACES",
+                                    external_id=f"{tile.tile_id}_p{page_idx + 1}",
+                                    raw_payload={"text": resp.text, "http_status": http_status},
+                                    artifact_ref=f"file://{artifact_path}",
+                                    entity_type="batch",
+                                    run_id=str(eff_task_id),
+                                    source_url=str(resp.url),
+                                )
+                                # Mirror tile checkpoint into canonical PG (migration 030) when reachable
+                                from .p0_ledger import gmaps_p0_ledger
+                                from packages.infrastructure.db_connector import get_connection, release_connection
+                                _chk_conn = get_connection()
+                                if _chk_conn:
+                                    try:
+                                        gmaps_p0_ledger.upsert_tile_checkpoint(
+                                            _chk_conn,
+                                            run_id=str(eff_task_id),
+                                            tile_id=str(tile.tile_id),
+                                            parent_tile_id=getattr(tile, "parent_tile_id", None),
+                                            country_code=country_code,
+                                            region_code=region.code,
+                                            category_id=str(category),
+                                            depth=int(getattr(tile, "depth", 0)),
+                                            min_lat=float(tile.min_lat),
+                                            max_lat=float(tile.max_lat),
+                                            min_lng=float(tile.min_lng),
+                                            max_lng=float(tile.max_lng),
+                                            status=str(tile.status),
+                                            attempts=int(tile.attempts),
+                                            last_error=tile.last_error,
+                                        )
+                                        _chk_conn.commit()
+                                    finally:
+                                        release_connection(_chk_conn)
                             except Exception as raw_err:
                                 logger.warning("Raw-first JSONL capture failed for tile %s: %s", tile.tile_id, raw_err)
 

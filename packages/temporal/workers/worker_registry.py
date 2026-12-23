@@ -40,6 +40,11 @@ from packages.temporal.activities.open_data_activities import (
     run_eia_extraction_activity,
     run_usgs_extraction_activity,
     run_datagov_extraction_activity,
+    run_bulk_download_activity,
+    run_denue_bulk_ingestion_activity,
+    run_mcp_lookup_activity,
+    run_mcp_enrichment_activity,
+    run_mcp_health_check_activity,
 )
 from packages.temporal.activities.pipeline_activities import normalize_batch_activity
 from packages.temporal.activities.storage_activities import (
@@ -82,6 +87,11 @@ async def run_worker():
         run_eia_extraction_activity,
         run_usgs_extraction_activity,
         run_datagov_extraction_activity,
+        run_bulk_download_activity,
+        run_denue_bulk_ingestion_activity,
+        run_mcp_lookup_activity,
+        run_mcp_enrichment_activity,
+        run_mcp_health_check_activity,
         normalize_batch_activity,
         ingest_kg_observation_activity,
         storage_query_activity,

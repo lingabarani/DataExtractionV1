@@ -69,6 +69,9 @@ class IngestionPipeline:
         else:
             selected_sources = all_api_sources
 
+        if not selected_sources:
+            raise ValueError("No enabled Mexico API sources match this run")
+
         all_valid_records: List[CanonicalCompany] = []
         all_invalid_reports: List[Dict[str, Any]] = []
         source_metrics: Dict[str, Any] = {}
@@ -246,6 +249,9 @@ class IngestionPipeline:
             selected_sources = {k: v for k, v in all_scraping_sources.items() if k.lower() in [s.lower() for s in source_keys]}
         else:
             selected_sources = all_scraping_sources
+
+        if not selected_sources:
+            raise ValueError("No enabled Mexico public-directory sources match this run")
 
         all_valid_records: List[CanonicalCompany] = []
         all_invalid_reports: List[Dict[str, Any]] = []
