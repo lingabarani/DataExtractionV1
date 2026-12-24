@@ -27,6 +27,14 @@ from packages.temporal.activities.storage_activities import (
     sync_opensearch_cdc_activity,
     storage_query_activity,
 )
+from packages.temporal.activities.master_lifecycle_activities import (
+    run_stage4_contact_verification_activity,
+    run_stage5_quality_gate_activity,
+    run_stage6_controlled_publication_activity,
+    run_stage7_search_projection_sync_activity,
+    run_freshness_reprocessing_activity,
+    recover_governance_dlq_record_activity,
+)
 from packages.temporal.workflows.w6_search_sync_workflow import Agent6SearchSyncWorkflow
 
 logging.basicConfig(
@@ -47,6 +55,12 @@ async def run_worker():
         maintain_kg_partitions_activity,
         sync_opensearch_cdc_activity,
         storage_query_activity,
+        run_stage4_contact_verification_activity,
+        run_stage5_quality_gate_activity,
+        run_stage6_controlled_publication_activity,
+        run_stage7_search_projection_sync_activity,
+        run_freshness_reprocessing_activity,
+        recover_governance_dlq_record_activity,
     ]
     workflows = [
         Agent6SearchSyncWorkflow,

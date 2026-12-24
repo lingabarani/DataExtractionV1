@@ -22,24 +22,31 @@ with workflow.unsafe.imports_passed_through():
         run_fdic_activity, run_usaspending_activity,
         run_propublica_activity, run_sam_gov_activity,
     )
+    from packages.temporal.activities.master_lifecycle_activities import (
+        recover_governance_dlq_record_activity,
+    )
 
 # Map DLQ activity names to their function references
 ACTIVITY_MAP = {
     "run_cms_npi": run_cms_npi_activity,
     "run_sec_edgar": run_sec_edgar_activity,
+    "SEC_EDGAR": run_sec_edgar_activity,
     "run_fdic": run_fdic_activity,
     "run_usaspending": run_usaspending_activity,
     "run_propublica": run_propublica_activity,
     "run_sam_gov": run_sam_gov_activity,
+    "GOVERNANCE_CERTIFICATION_GATE": recover_governance_dlq_record_activity,
 }
 
 TASK_QUEUE_MAP = {
     "run_cms_npi": "federal-ingestion",
     "run_sec_edgar": "federal-ingestion",
+    "SEC_EDGAR": "federal-ingestion",
     "run_fdic": "federal-ingestion",
     "run_usaspending": "federal-ingestion",
     "run_propublica": "federal-ingestion",
     "run_sam_gov": "federal-ingestion",
+    "GOVERNANCE_CERTIFICATION_GATE": "search-persistence-queue",
 }
 
 DLQ_RETRY = RetryPolicy(
@@ -103,7 +110,7 @@ class DLQReplayWorkflow:
         workflow.logger.info("DLQ: fetched %d records to replay", len(records))
 
         for record in records:
-            record_id       = record.get("id", "")
+            record_id       = str(record.get("id", ""))
             activity_name   = record.get("source_activity") or record.get("source_name", "")
             payload         = record.get("payload") if "payload" in record else record.get("raw_payload", {})
             retry_count     = record.get("retry_count", 0)

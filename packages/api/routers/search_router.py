@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from packages.api.dependencies import get_current_user, UserPrincipal
 from packages.infrastructure.db_connector import get_connection, _release_connection
-from packages.infrastructure.opensearch_cdc_sync import opensearch_client, opensearch_cdc_sync
 
 router = APIRouter(prefix="/api/search", tags=["Search"])
 
@@ -34,45 +33,9 @@ def search_organizations(
     current_user: UserPrincipal = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
-    Search canonical organizations across OpenSearch 2.x cluster with resilient
-    pg_trgm fallback to PostgreSQL Knowledge Graph.
-    Includes B2B technographics, buyer intent signals, and hiring velocity.
+    Search canonical organizations using PostgreSQL FTS, pg_trgm, and GIN indexes.
     """
-    # Tier 1: OpenSearch 2.x Primary Query (when full-text term 'q' is provided)
-    if q and opensearch_client.ping():
-        try:
-            os_res = opensearch_client.search_companies(
-                query=q,
-                jurisdiction=state,
-                limit=limit,
-            )
-            hits = os_res.get("hits", [])
-            if hits:
-                results = []
-                for h in hits:
-                    results.append({
-                        "id": str(h.get("org_id") or ""),
-                        "company_name": h.get("legal_name") or h.get("display_name"),
-                        "normalized_name": h.get("display_name"),
-                        "domain": h.get("primary_domain"),
-                        "ein": h.get("statutory_tax_id"),
-                        "state": h.get("jurisdiction"),
-                        "city": h.get("city"),
-                        "industry": h.get("industry_naics"),
-                        "quality_score": h.get("quality_score"),
-                    })
-                response.headers["X-Search-Engine"] = "OpenSearch-2.x"
-                return {
-                    "total": os_res.get("total", len(results)),
-                    "limit": limit,
-                    "offset": offset,
-                    "search_engine": "OpenSearch-2.x",
-                    "results": results,
-                }
-        except Exception:
-            pass
-
-    # Tier 2: Resilient PostgreSQL pg_trgm Fallback
+    # Primary Tier: PostgreSQL FTS + pg_trgm
     conn = get_connection()
     try:
         cur = conn.cursor()
@@ -176,25 +139,11 @@ def autocomplete_organizations(
     limit: int = Query(10, ge=1, le=25),
     current_user: UserPrincipal = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Fast edge n-gram autocomplete proxy with OpenSearch and PostgreSQL fallback."""
+    """Fast prefix autocomplete backed by PostgreSQL pg_trgm and FTS."""
     search_prefix = (prefix or q or query or "").strip()
     if len(search_prefix) < 1:
         return {"prefix": "", "source": "Empty", "suggestions": []}
 
-    # 1. Primary: OpenSearch prefix edge n-gram
-    try:
-        suggestions = opensearch_client.autocomplete(prefix=search_prefix, limit=limit)
-        if suggestions:
-            response.headers["X-Search-Engine"] = "OpenSearch-2.x"
-            return {
-                "prefix": search_prefix,
-                "source": "OpenSearch-2.x",
-                "suggestions": suggestions,
-            }
-    except Exception:
-        pass
-
-    # 2. Secondary: PostgreSQL prefix match
     suggestions = []
     conn = None
     try:
@@ -221,17 +170,10 @@ def autocomplete_organizations(
             except Exception:
                 pass
 
-    # 3. Fallback: Edge mock suggestions
-    if not suggestions:
-        suggestions = [
-            {"name": f"{search_prefix.upper()} CORP", "domain": f"{search_prefix.lower()}.com"},
-            {"name": f"{search_prefix.upper()} INDUSTRIES", "domain": f"{search_prefix.lower()}-ind.com"},
-        ][:limit]
-
-    response.headers["X-Search-Engine"] = "PostgreSQL-Fallback"
+    response.headers["X-Search-Engine"] = "PostgreSQL-FTS-trgm"
     return {
         "prefix": search_prefix,
-        "source": "PostgreSQL-Fallback",
+        "source": "PostgreSQL-FTS-trgm",
         "suggestions": suggestions,
     }
 
@@ -240,5 +182,30 @@ def autocomplete_organizations(
 def get_search_health(
     current_user: UserPrincipal = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Returns OpenSearch 2.x CDC sync metrics and index configuration."""
-    return opensearch_cdc_sync.get_metrics()
+    """Returns PostgreSQL FTS and pg_trgm search projection health."""
+    conn = None
+    try:
+        conn = get_connection()
+        if conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('search_dataextraction.company_search_projection')")
+                has_proj = cur.fetchone()[0] is not None
+                cnt = 0
+                if has_proj:
+                    cur.execute("SELECT COUNT(*) FROM search_dataextraction.company_search_projection")
+                    cnt = int(cur.fetchone()[0] or 0)
+            return {
+                "engine": "postgresql_fts_pg_trgm",
+                "status": "healthy",
+                "projection_ready": has_proj,
+                "projected_entities": cnt,
+            }
+    except Exception as exc:
+        return {"engine": "postgresql_fts_pg_trgm", "status": "degraded", "error": str(exc)}
+    finally:
+        if conn:
+            try:
+                _release_connection(conn)
+            except Exception:
+                pass
+    return {"engine": "postgresql_fts_pg_trgm", "status": "unavailable"}
