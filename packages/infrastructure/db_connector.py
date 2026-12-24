@@ -40,13 +40,11 @@ def _assert_safe_identifier(identifier: str) -> str:
 
 from dotenv import load_dotenv
 
-# Set up logger
-logger = logging.getLogger("dataextraction.db")
-if not logger.handlers:
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] [DB] %(message)s"))
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
+try:
+    from packages.infrastructure.structured_logger import get_structured_logger
+    logger = get_structured_logger("dataextraction.db")
+except ImportError:
+    logger = logging.getLogger("dataextraction.db")
 
 _CURRENT_DIR = Path(__file__).resolve().parent
 if str(_CURRENT_DIR) not in sys.path:

@@ -9,12 +9,11 @@ import sys
 from pathlib import Path
 from typing import List, Dict, Any, Tuple
 
-logger = logging.getLogger("dataextraction.migrations")
-if not logger.handlers:
-    _handler = logging.StreamHandler(sys.stdout)
-    _handler.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] [MIGRATION] %(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
+try:
+    from packages.infrastructure.structured_logger import get_structured_logger
+    logger = get_structured_logger("dataextraction.migrations")
+except ImportError:
+    logger = logging.getLogger("dataextraction.migrations")
 
 _CURRENT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _CURRENT_DIR.parent.parent

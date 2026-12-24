@@ -230,6 +230,7 @@ class LakehouseObservationClient:
             body_bytes = gzip.compress(json.dumps(envelope).encode("utf-8"))
             content_type = "application/gzip"
 
+        object_sha256 = hashlib.sha256(body_bytes).hexdigest()
         self.ensure_bucket_exists()
         try:
             self.s3.put_object(
@@ -239,6 +240,7 @@ class LakehouseObservationClient:
                 ContentType=content_type,
                 Metadata={
                     "sha256": sha256,
+                    "object_sha256": object_sha256,
                     "source": source_name,
                     "record_id": source_record_id,
                 },
@@ -255,6 +257,7 @@ class LakehouseObservationClient:
                     ContentType=content_type,
                     Metadata={
                         "sha256": sha256,
+                        "object_sha256": object_sha256,
                         "source": source_name,
                         "record_id": source_record_id,
                     },
@@ -269,6 +272,7 @@ class LakehouseObservationClient:
         return {
             "lakehouse_s3_uri": s3_uri,
             "payload_hash_sha256": sha256,
+            "object_sha256": object_sha256,
             "byte_size": len(body_bytes),
             "source_name": source_name,
             "source_record_id": source_record_id,
@@ -490,6 +494,39 @@ class LakehouseObservationClient:
                 "bucket": self.bucket_name,
                 "error": str(e),
             }
+
+    def verify_object_checksum(self, lakehouse_s3_uri: str, expected_sha256: str) -> Dict[str, Any]:
+        """
+        Verify MinIO/S3 object integrity by streaming object bytes and computing
+        an explicit SHA-256 digest (never assumes ETag represents SHA-256).
+        """
+        parsed = urlparse(lakehouse_s3_uri)
+        bucket = parsed.netloc or self.bucket_name
+        key = parsed.path.lstrip("/")
+        try:
+            resp = self.s3.get_object(Bucket=bucket, Key=key)
+            body = resp["Body"]
+            hasher = hashlib.sha256()
+            total_bytes = 0
+            while True:
+                chunk = body.read(65536) if hasattr(body, "read") else b""
+                if not chunk:
+                    break
+                hasher.update(chunk)
+                total_bytes += len(chunk)
+            actual = hasher.hexdigest()
+            matched = actual == expected_sha256.strip().lower()
+            return {
+                "uri": lakehouse_s3_uri,
+                "verified": matched,
+                "expected_sha256": expected_sha256.strip().lower(),
+                "actual_sha256": actual,
+                "byte_size": total_bytes,
+            }
+        except Exception as exc:
+            raise LakehouseStorageError(
+                f"Checksum verification failed for {lakehouse_s3_uri}: {exc}"
+            ) from exc
 
 
 # Singleton accessor

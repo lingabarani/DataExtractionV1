@@ -13,6 +13,7 @@ BEGIN
     IF to_regclass('staging_dataextraction.staging_companies') IS NOT NULL THEN
         ALTER TABLE staging_dataextraction.staging_companies
             ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(128) NOT NULL DEFAULT 'default',
+            ADD COLUMN IF NOT EXISTS external_id VARCHAR(255),
             ADD COLUMN IF NOT EXISTS content_hash CHAR(64),
             ADD COLUMN IF NOT EXISTS artifact_ref VARCHAR(1024),
             ADD COLUMN IF NOT EXISTS source_policy_version VARCHAR(64);

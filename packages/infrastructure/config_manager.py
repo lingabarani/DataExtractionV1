@@ -832,6 +832,47 @@ class ConfigManager:
             ).strip().lower() in ("true", "1", "yes"),
         }
 
+    def get_ducklake_config(self) -> Dict[str, Any]:
+        """Centralized DuckDB & DuckLake catalog/MinIO configuration."""
+        lake = self.get_lakehouse_config()
+        return {
+            "memory_limit": str(self.get("DUCKDB_MEMORY_LIMIT", "2GB")).strip(),
+            "threads": int(self.get("DUCKDB_THREADS", 4)),
+            "catalog_schema": str(self.get("DUCKLAKE_CATALOG_SCHEMA", "ducklake_catalog")).strip(),
+            "parquet_prefix": str(self.get("DUCKLAKE_PARQUET_PREFIX", "lakehouse/master")).strip(),
+            "bucket_name": lake.get("bucket_name", "dataextraction-lakehouse"),
+            "endpoint_url": lake.get("endpoint_url"),
+        }
+
+    def get_taxonomy_config(self) -> Dict[str, Any]:
+        """Centralized hybrid country-aware taxonomy configuration."""
+        return {
+            "enabled_standards": [
+                s.strip()
+                for s in str(self.get("TAXONOMY_ENABLED_STANDARDS", "NAICS_US,SCIAN_MX,ISIC")).split(",")
+                if s.strip()
+            ],
+            "default_naics_version": str(self.get("TAXONOMY_NAICS_VERSION", "2022")).strip(),
+            "default_scian_version": str(self.get("TAXONOMY_SCIAN_VERSION", "2023")).strip(),
+            "llm_fallback_enabled": str(self.get("TAXONOMY_LLM_FALLBACK", "false")).strip().lower()
+            in ("true", "1", "yes"),
+            "llm_confidence_threshold": float(self.get("TAXONOMY_CONFIDENCE_THRESHOLD", 0.70)),
+        }
+
+    def get_quality_gate_config(self) -> Dict[str, Any]:
+        """Centralized Stage 3/5/6 entity resolution & quality gate thresholds."""
+        return {
+            "auto_merge_threshold": float(self.get("ER_AUTO_MERGE_THRESHOLD", 0.88)),
+            "quarantine_threshold": float(self.get("ER_QUARANTINE_THRESHOLD", 0.65)),
+            "min_master_quality_score": float(self.get("MASTER_MIN_QUALITY_SCORE", 0.55)),
+            "stale_days_default": int(self.get("FRESHNESS_STALE_DAYS", 90)),
+            "exclude_synthetic_sources": [
+                s.strip()
+                for s in str(self.get("EXCLUDE_SYNTHETIC_SOURCES", "100K_LOAD_BENCHMARK")).split(",")
+                if s.strip()
+            ],
+        }
+
 
 
 # Global singleton instance
