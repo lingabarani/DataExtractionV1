@@ -23,6 +23,7 @@ def score_enriched_profile(
     company_name = profile.get("company_name")
     taxonomy_code = profile.get("taxonomy_code")
     primary_industry = profile.get("primary_industry")
+    classification_confidence = float(profile.get("classification_confidence") or 0.0)
     summary = profile.get("summary") or ""
     tech_stack = profile.get("tech_stack") or []
     business_contacts = profile.get("business_contacts") or []
@@ -32,9 +33,13 @@ def score_enriched_profile(
         "website": 0.95 if website_verified else (0.55 if crawled_pages_count > 0 else 0.2),
         "company_name": 0.92 if company_name else 0.0,
         "industry_taxonomy": (
-            min(0.95, 0.72 + ai_boost + crawl_boost)
-            if taxonomy_code
-            else (0.45 if primary_industry else 0.0)
+            round(classification_confidence, 3)
+            if classification_confidence > 0
+            else (
+                min(0.95, 0.72 + ai_boost + crawl_boost)
+                if taxonomy_code
+                else (0.45 if primary_industry else 0.0)
+            )
         ),
         "summary": (
             min(0.92, 0.65 + ai_boost + crawl_boost)

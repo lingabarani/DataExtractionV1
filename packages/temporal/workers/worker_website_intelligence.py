@@ -32,6 +32,7 @@ from packages.temporal.activities.website_intelligence_activities import (
     run_website_candidate_resolution_activity,
     run_website_verification_activity,
     run_website_crawl_and_enrichment_activity,
+    run_stage2_multiquery_discovery_activity,
 )
 from packages.temporal.workflows.w8_website_intelligence_workflow import (
     Agent8WebsiteIntelligenceWorkflow,
@@ -57,6 +58,7 @@ async def run_worker():
         run_website_candidate_resolution_activity,
         run_website_verification_activity,
         run_website_crawl_and_enrichment_activity,
+        run_stage2_multiquery_discovery_activity,
     ]
     workflows = [
         Agent8WebsiteIntelligenceWorkflow,

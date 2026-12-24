@@ -60,6 +60,8 @@ class SearXNGClient:
         *,
         limit: int = 8,
         categories: str = "general",
+        language: Optional[str] = None,
+        client: Optional[httpx.AsyncClient] = None,
         check_dns: bool = True,
     ) -> List[SearXNGSearchHit]:
         """Search permitted indexes via SearXNG JSON API and filter via canonical SSRF guard."""
@@ -70,16 +72,26 @@ class SearXNGClient:
         if not cleaned_query:
             return []
 
+        params = {
+            "q": cleaned_query,
+            "format": "json",
+            "categories": categories,
+        }
+        engines_cfg = os.getenv("SEARXNG_ENGINES", "").strip()
+        if engines_cfg:
+            params["engines"] = engines_cfg
+        if language and language.strip():
+            params["language"] = language.strip().lower()
+
+        async def _do_get(http_client: httpx.AsyncClient) -> httpx.Response:
+            return await http_client.get(f"{self.base_url}/search", params=params)
+
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds, transport=self._transport) as client:
-                resp = await client.get(
-                    f"{self.base_url}/search",
-                    params={
-                        "q": cleaned_query,
-                        "format": "json",
-                        "categories": categories,
-                    },
-                )
+            if client is not None:
+                resp = await _do_get(client)
+            else:
+                async with httpx.AsyncClient(timeout=self.timeout_seconds, transport=self._transport) as own_client:
+                    resp = await _do_get(own_client)
         except httpx.HTTPError as exc:
             raise SearXNGError(
                 f"SearXNG search failed: {redact_text(str(exc))}",

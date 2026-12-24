@@ -24,11 +24,48 @@ class IndustryTaxonomyClassification:
 
 _TAXONOMY_RULES: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     (
+        "Home Health Care Services",
+        "621610",
+        (
+            "home health", "home nursing", "nursing", "enfermer", "cuidador",
+            "a domicilio", "home care", "elder care", "hospice",
+        ),
+    ),
+    (
+        "Offices of Dentists",
+        "621210",
+        ("dentist", "dental", "odontolog", "orthodont"),
+    ),
+    (
+        "General Medical and Surgical Hospitals",
+        "622110",
+        ("hospital",),
+    ),
+    (
+        "Medical Laboratories",
+        "621511",
+        ("medical lab", "diagnostic lab", "clinical laboratory", "laboratorio clinico"),
+    ),
+    (
+        "Offices of Physicians & Clinics",
+        "621111",
+        (
+            "physician", "doctor", "medico", "clinic", "clinica",
+            "medical center", "outpatient", "urgent care", "pediatric",
+        ),
+    ),
+    (
+        "Software Publishers",
+        "513210",
+        ("saas", "prepackaged software", "software publisher"),
+    ),
+    (
         "Enterprise Software & SaaS",
         "541511",
         (
             "software", "saas", "cloud", "platform", "prepackaged software",
             "developer tools", "ai ", "machine learning", "analytics",
+            "web development", "custom software", "sistemas",
         ),
     ),
     (
@@ -37,6 +74,7 @@ _TAXONOMY_RULES: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         (
             "manufacturing", "machinery", "fabricacion", "maquinaria",
             "cnc", "precision", "automation", "robotics", "industrial",
+            "machine shop", "tool & die",
         ),
     ),
     (
@@ -143,4 +181,151 @@ def classify_industry_taxonomy(
     )
 
 
-__all__ = ["IndustryTaxonomyClassification", "classify_industry_taxonomy"]
+@dataclass(frozen=True)
+class GlobalTaxonomyRule:
+    """Country-independent hierarchical category with aliases and optional NAICS mapping."""
+
+    canonical_category: str
+    category_path: Tuple[str, ...]
+    aliases: Tuple[str, ...]
+    optional_naics_code: Optional[str] = None
+
+
+_GLOBAL_TAXONOMY_RULES: Tuple[GlobalTaxonomyRule, ...] = (
+    GlobalTaxonomyRule(
+        canonical_category="Healthcare & Clinical Services",
+        category_path=("Healthcare", "Clinical & Medical Services"),
+        aliases=(
+            "hospital", "clinic", "clinica", "medical", "medico", "dentist",
+            "dental", "odontolog", "home health", "nursing", "enfermer",
+            "diagnostic", "laboratory", "laboratorio", "pharma", "biotech",
+        ),
+        optional_naics_code="621111",
+    ),
+    GlobalTaxonomyRule(
+        canonical_category="Software & Information Technology",
+        category_path=("Technology", "Software & IT Services"),
+        aliases=(
+            "software", "saas", "cloud", "platform", "developer", "ai ",
+            "machine learning", "analytics", "sistemas", "tecnologia",
+            "information technology", "cyber",
+        ),
+        optional_naics_code="541511",
+    ),
+    GlobalTaxonomyRule(
+        canonical_category="Industrial Manufacturing & Precision Engineering",
+        category_path=("Manufacturing", "Industrial & Precision Engineering"),
+        aliases=(
+            "manufacturing", "manufactura", "machinery", "maquinaria",
+            "fabricacion", "fabrica", "cnc", "precision", "automation",
+            "robotics", "industrial", "machine shop", "tool & die",
+        ),
+        optional_naics_code="332710",
+    ),
+    GlobalTaxonomyRule(
+        canonical_category="Logistics, Freight & Supply Chain",
+        category_path=("Transportation & Logistics", "Freight & Supply Chain"),
+        aliases=(
+            "logistics", "logistica", "freight", "cargo", "transportation",
+            "autotransporte", "shipping", "supply chain", "warehouse",
+        ),
+        optional_naics_code="484110",
+    ),
+    GlobalTaxonomyRule(
+        canonical_category="Financial, Banking & Professional Advisory",
+        category_path=("Financial & Professional Services", "Banking & Advisory"),
+        aliases=(
+            "fintech", "consulting", "advisory", "financial", "payments",
+            "accounting", "bank", "credit union", "banca", "finanzas",
+        ),
+        optional_naics_code="541611",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class GlobalTaxonomyClassification:
+    """Country-independent global taxonomy outcome preserving source-native metadata."""
+
+    primary_category: Optional[str]
+    category_path: Tuple[str, ...]
+    secondary_categories: Tuple[str, ...]
+    matched_aliases: Tuple[str, ...]
+    source_native_category: Optional[str]
+    source_native_code: Optional[str]
+    optional_naics_code: Optional[str]
+    classification_status: str  # deterministic | unknown
+    llm_required: bool
+
+
+def classify_global_taxonomy(
+    *,
+    source_native_category: Optional[str] = None,
+    source_native_code: Optional[str] = None,
+    text_evidence: str = "",
+    llm_primary_industry: Optional[str] = None,
+    allow_optional_naics: bool = True,
+) -> GlobalTaxonomyClassification:
+    """
+    Classify a business into DataExtraction's country-independent global taxonomy.
+    Preserves source-native category/code, supports multi-category assignment,
+    does not force NAICS globally, and avoids mandatory LLM inference when
+    deterministic rules match.
+    """
+    combined = " ".join(
+        part for part in (source_native_category or "", llm_primary_industry or "", text_evidence[:2000]) if part
+    ).lower()
+
+    scored: List[Tuple[int, GlobalTaxonomyRule, List[str]]] = []
+    for rule in _GLOBAL_TAXONOMY_RULES:
+        hits = [alias for alias in rule.aliases if alias in combined]
+        if hits:
+            scored.append((len(hits), rule, hits))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    optional_naics: Optional[str] = None
+    if allow_optional_naics:
+        naics_res = classify_industry_taxonomy(
+            llm_primary_industry=llm_primary_industry,
+            stage1_category=source_native_category,
+            text_evidence=text_evidence,
+        )
+        optional_naics = naics_res.taxonomy_code
+
+    if not scored:
+        return GlobalTaxonomyClassification(
+            primary_category=None,
+            category_path=(),
+            secondary_categories=(),
+            matched_aliases=(),
+            source_native_category=source_native_category,
+            source_native_code=source_native_code,
+            optional_naics_code=optional_naics,
+            classification_status="unknown",
+            llm_required=True,
+        )
+
+    best_rule = scored[0][1]
+    secondaries = tuple(item[1].canonical_category for item in scored[1:])
+    matched_aliases = tuple(dict.fromkeys(alias for _, _, hits in scored for alias in hits))
+    return GlobalTaxonomyClassification(
+        primary_category=best_rule.canonical_category,
+        category_path=best_rule.category_path,
+        secondary_categories=secondaries,
+        matched_aliases=matched_aliases,
+        source_native_category=source_native_category,
+        source_native_code=source_native_code,
+        optional_naics_code=optional_naics or (best_rule.optional_naics_code if allow_optional_naics else None),
+        classification_status="deterministic",
+        llm_required=False,
+    )
+
+
+__all__ = [
+    "IndustryTaxonomyClassification",
+    "classify_industry_taxonomy",
+    "GlobalTaxonomyRule",
+    "GlobalTaxonomyClassification",
+    "classify_global_taxonomy",
+]

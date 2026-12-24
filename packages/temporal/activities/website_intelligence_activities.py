@@ -680,3 +680,65 @@ async def run_website_crawl_and_enrichment_activity(
 
     logger.info("Website intelligence enrichment complete: %s", stats)
     return stats
+
+
+@activity.defn(name="run_stage2_multiquery_discovery")
+async def run_stage2_multiquery_discovery_activity(
+    run_id: str,
+    organizations: List[Dict[str, Any]],
+    max_queries_per_org: int = 15,
+    hits_per_query: int = 6,
+) -> Dict[str, Any]:
+    """
+    Temporal activity executing Stage 2 multi-query SearXNG discovery with
+    PostgreSQL checkpointing (migration 033) and heartbeats.
+    """
+    from packages.enrichment.query_generator import DynamicSearXNGQueryGenerator
+    from packages.enrichment.schemas import Stage2OrganizationInput
+    from packages.enrichment.search_executor import (
+        PostgresStage2SearchLedger,
+        SearXNGMultiQueryExecutor,
+    )
+    from services.discovery.src.dataextraction_discovery.adapters.search.searxng_client import (
+        SearXNGClient,
+    )
+
+    _safe_heartbeat({"stage": "multiquery_init", "run_id": run_id, "orgs": len(organizations)})
+    generator = DynamicSearXNGQueryGenerator(max_queries_per_org=max_queries_per_org)
+    client = SearXNGClient()
+    if not client.configured:
+        logger.warning("SEARXNG_BASE_URL is not configured; skipping multiquery discovery")
+        return {"run_id": run_id, "organizations_processed": 0, "results_discovered": 0, "skipped": True}
+
+    executor = SearXNGMultiQueryExecutor(client, hits_per_query=hits_per_query)
+    conn = get_connection()
+    if not conn:
+        raise RuntimeError("Database connection unavailable for Stage 2 multiquery discovery")
+
+    total_results = 0
+    processed = 0
+    try:
+        ledger = PostgresStage2SearchLedger(conn)
+        for idx, raw_org in enumerate(organizations):
+            org = Stage2OrganizationInput.model_validate(raw_org)
+            _safe_heartbeat({"stage": "multiquery_org", "index": idx, "org_id": str(org.organization_id)})
+            queries = generator.generate_for_organization(org)
+            outcome = await executor.execute_for_organization(
+                ledger,
+                organization_id=org.organization_id,
+                raw_observation_id=org.raw_observation_id,
+                run_id=run_id,
+                queries=queries,
+                verified_domain=org.verified_domain,
+            )
+            total_results += outcome.results_discovered
+            processed += 1
+    finally:
+        release_connection(conn)
+
+    return {
+        "run_id": run_id,
+        "organizations_processed": processed,
+        "results_discovered": total_results,
+        "skipped": False,
+    }
