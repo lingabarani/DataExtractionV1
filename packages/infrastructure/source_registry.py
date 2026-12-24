@@ -41,9 +41,13 @@ class SourceNotEnabledError(SourceRegistryError):
 SOURCE_ALIASES: Dict[str, str] = {
     "sec": "SEC_EDGAR",
     "edgar": "SEC_EDGAR",
+    "src-us-002": "SEC_EDGAR",
     "sam": "SAM_GOV",
+    "src-us-003": "SAM_GOV",
     "usaspending": "USASPENDING",
+    "src-us-004": "USASPENDING",
     "propublica": "PROPUBLICA_990",
+    "src-us-007": "PROPUBLICA_990",
     "cms": "SRC-US-008",
     "fdic": "SRC-US-010",
     "osm": "OSM_OVERPASS",
@@ -51,18 +55,34 @@ SOURCE_ALIASES: Dict[str, str] = {
     "openstreetmap": "OSM_OVERPASS",
     "fda": "OPENFDA",
     "openfda": "OPENFDA",
+    "src-us-015": "OPENFDA",
     "bls": "BLS",
+    "src-us-011": "BLS",
     "bea": "BEA",
     "eia": "EIA",
     "usgs": "USGS",
     "datagov": "DATA_GOV",
+    "src-us-001": "DATA_GOV",
     "census": "CENSUS_CBP",
+    "src-us-005": "CENSUS_CBP",
     "opencorporates": "OPENCORPORATES",
     "gmaps": "GOOGLE_MAPS_PLACES",
     "google_maps": "GOOGLE_MAPS_PLACES",
     "denue": "MX:denue",
     "denue_bulk": "MX:denue_bulk",
     "siem": "MX:siem",
+}
+
+# Discovery inventory IDs superseded by canonical US_SOURCES entries
+_DUPLICATE_DISCOVERY_IDS: Dict[str, str] = {
+    "SRC-US-001": "DATA_GOV",
+    "SRC-US-002": "SEC_EDGAR",
+    "SRC-US-003": "SAM_GOV",
+    "SRC-US-004": "USASPENDING",
+    "SRC-US-005": "CENSUS_CBP",
+    "SRC-US-007": "PROPUBLICA_990",
+    "SRC-US-011": "BLS",
+    "SRC-US-015": "OPENFDA",
 }
 
 
@@ -178,6 +198,8 @@ def _load_discovery_inventory() -> List[UnifiedSourceEntry]:
 
     entries: List[UnifiedSourceEntry] = []
     for entry in USA_OPEN_SOURCES:
+        if entry.source_id in _DUPLICATE_DISCOVERY_IDS:
+            continue
         entries.append(
             UnifiedSourceEntry(
                 source_id=entry.source_id,

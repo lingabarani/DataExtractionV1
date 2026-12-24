@@ -622,3 +622,124 @@ async def run_mcp_health_check_activity(args: dict) -> dict:
     server_id = str(args["server_id"])
     _safe_heartbeat(f"Checking MCP health for {server_id}")
     return await get_mcp_client_manager().check_health(server_id)
+
+
+# ── Activity 14: Durable Full-Archive Bulk Acquisition + Watermark ──────────
+
+@activity.defn(name="run_durable_bulk_acquisition")
+async def run_durable_bulk_acquisition_activity(args: dict) -> dict:
+    """
+    Durable, resumable bulk acquisition activity with:
+      - Disk-space pre-flight validation
+      - Streaming Range-resumable download with heartbeats
+      - Streaming PostgreSQL ingestion + `source_watermarks` tracking
+    """
+    import shutil
+    import psycopg2
+    from packages.infrastructure.bulk_downloader import UnifiedBulkDownloader
+    from packages.scrapers.federal.bulk_archive_ingestors import (
+        stream_cms_nppes_zip_to_pg,
+        stream_gleif_golden_copy_to_pg,
+        stream_sec_submissions_zip_to_pg,
+    )
+    from packages.scrapers.federal.irs_eo_bmf_bulk import stream_irs_eo_bmf_to_pg
+
+    source_id = str(args["source_id"])
+    url = str(args["url"])
+    dest_path = Path(args["dest_path"])
+    dataset_version = str(args.get("dataset_version", "latest"))
+    acquisition_mode = str(args.get("acquisition_mode", "initial_snapshot"))
+    min_free_gb = float(args.get("min_free_gb", 5.0))
+    db_dsn = args.get("db_dsn")
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    free_gb = shutil.disk_usage(dest_path.parent).free / (1024 ** 3)
+    if free_gb < min_free_gb:
+        raise RuntimeError(f"Insufficient disk space ({free_gb:.2f} GB < {min_free_gb:.2f} GB) at {dest_path.parent}")
+
+    if bool(args.get("dry_run", False)):
+        return {"source": source_id, "mode": "dry_run", "free_gb": round(free_gb, 2), "status": "SUCCESS"}
+
+    conn = psycopg2.connect(db_dsn) if db_dsn else _get_pg_conn()
+    owned_conn = bool(db_dsn)
+    try:
+        if conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO raw_dataextraction.source_watermarks (
+                        source_id, acquisition_mode, dataset_version, status, started_at, updated_at
+                    ) VALUES (%s, %s, %s, 'in_progress', NOW(), NOW())
+                    ON CONFLICT (source_id, acquisition_mode) DO UPDATE SET
+                        dataset_version = EXCLUDED.dataset_version,
+                        status = 'in_progress',
+                        started_at = NOW(),
+                        updated_at = NOW();
+                    """,
+                    (source_id, acquisition_mode, dataset_version),
+                )
+            conn.commit()
+
+        dl = UnifiedBulkDownloader(conn=conn, chunk_size=262144, enforce_ssrf=True, max_retries=6)
+        last_hb = [0.0]
+
+        def _hb(downloaded: int, total: Optional[int]) -> None:
+            now = time.monotonic()
+            if now - last_hb[0] >= 5.0:
+                last_hb[0] = now
+                _safe_heartbeat(f"{source_id}: {downloaded}/{total or '?'} bytes")
+
+        _safe_heartbeat(f"Downloading {source_id} from {url}")
+        dl_res = dl.download(
+            source_id=source_id,
+            url=url,
+            dest_path=dest_path,
+            dataset_version=dataset_version,
+            progress_callback=_hb,
+        )
+
+        _safe_heartbeat(f"Ingesting {source_id} ({dl_res.bytes_downloaded} bytes)")
+        if source_id == "sec_edgar":
+            ing_stats = stream_sec_submissions_zip_to_pg(conn, dl_res.local_path, batch_size=1000)
+        elif source_id == "cms_npi":
+            ing_stats = stream_cms_nppes_zip_to_pg(conn, dl_res.local_path, orgs_only=False, persist_individuals=True, batch_size=1000)
+        elif source_id == "gleif":
+            ing_stats = stream_gleif_golden_copy_to_pg(conn, dl_res.local_path, batch_size=2500)
+        elif source_id == "irs_eo_bmf":
+            ing_stats = stream_irs_eo_bmf_to_pg(conn, dl_res.local_path, batch_size=2500)
+        else:
+            ing_stats = {"persisted": 0}
+
+        persisted = int(ing_stats.get("persisted", 0))
+        if conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE raw_dataextraction.source_watermarks
+                    SET status = 'completed',
+                        records_persisted = %s,
+                        artifact_sha256 = %s,
+                        watermark_value = %s,
+                        completed_at = NOW(),
+                        updated_at = NOW()
+                    WHERE source_id = %s AND acquisition_mode = %s;
+                    """,
+                    (persisted, dl_res.sha256, dataset_version, source_id, acquisition_mode),
+                )
+            conn.commit()
+
+        return {
+            "source": source_id,
+            "acquisition_mode": acquisition_mode,
+            "dataset_version": dataset_version,
+            "bytes_downloaded": dl_res.bytes_downloaded,
+            "sha256": dl_res.sha256,
+            "resumed": dl_res.resumed,
+            "stats": ing_stats,
+            "status": "SUCCESS",
+        }
+    finally:
+        if owned_conn and conn:
+            conn.close()
+        elif conn:
+            _release_pg_conn(conn)

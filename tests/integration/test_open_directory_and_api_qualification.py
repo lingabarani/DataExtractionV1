@@ -108,10 +108,12 @@ def _apply_sql(db_name: str, user: str, sql: str) -> None:
 
 def test_source_registry_inventory_complete():
     entries = load_unified_source_registry()
-    assert len(entries) >= 47
+    assert len(entries) == 39
     ids = {e.source_id for e in entries}
     for expected in ("SEC_EDGAR", "SAM_GOV", "USASPENDING", "PROPUBLICA_990", "SRC-US-008", "SRC-US-010", "MX:denue", "MX:denue_bulk"):
         assert expected in ids
+    # Consolidated duplicate discovery IDs resolve cleanly to canonical entries
+    assert "SRC-US-002" not in ids
 
 
 def test_bulk_downloads_pg_persistence_idempotency_and_splink_stage3(isolated_pg_db, tmp_path: Path):

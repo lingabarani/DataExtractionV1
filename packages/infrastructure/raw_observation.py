@@ -95,6 +95,59 @@ def validate_raw_observation(record: Dict[str, Any]) -> None:
         raise ValueError("raw_payload must be a dict or list")
 
 
+def persist_unified_raw_observation(
+    conn: Any,
+    observation: Dict[str, Any],
+    *,
+    acquisition_metadata: Optional[Dict[str, Any]] = None,
+    classification_metadata: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Persist a validated canonical Stage 1 raw observation into
+    `raw_dataextraction.scraper_payloads` without creating redundant raw tables.
+    """
+    validate_raw_observation(observation)
+    envelope = {
+        "schema_version": observation["schema_version"],
+        "tenant_id": observation["tenant_id"],
+        "source_id": observation["source_id"],
+        "external_id": observation["external_id"],
+        "run_id": observation.get("run_id"),
+        "entity_type": observation.get("entity_type", "company"),
+        "source_policy_version": observation["source_policy_version"],
+        "source_url": observation.get("source_url"),
+        "collected_at": observation["collected_at"],
+        "acquisition_metadata": acquisition_metadata or {},
+        "classification_metadata": classification_metadata or {},
+        "raw_payload": observation["raw_payload"],
+    }
+    raw_body = json.dumps(envelope, sort_keys=True, default=str)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO raw_dataextraction.scraper_payloads (
+                source_name, natural_key, raw_body, s3_url, payload_hash, ingested_at
+            ) VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (
+                observation["source_id"],
+                observation["external_id"],
+                raw_body,
+                observation["artifact_ref"],
+                observation["content_hash"],
+                observation["collected_at"],
+            ),
+        )
+    conn.commit()
+    return {
+        "source_id": observation["source_id"],
+        "external_id": observation["external_id"],
+        "content_hash": observation["content_hash"],
+        "artifact_ref": observation["artifact_ref"],
+    }
+
+
 __all__ = [
     "SCHEMA_VERSION",
     "DEFAULT_POLICY_VERSION",
@@ -102,4 +155,5 @@ __all__ = [
     "compute_content_hash",
     "build_raw_observation",
     "validate_raw_observation",
+    "persist_unified_raw_observation",
 ]

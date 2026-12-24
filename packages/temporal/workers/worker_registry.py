@@ -45,6 +45,7 @@ from packages.temporal.activities.open_data_activities import (
     run_mcp_lookup_activity,
     run_mcp_enrichment_activity,
     run_mcp_health_check_activity,
+    run_durable_bulk_acquisition_activity,
 )
 from packages.temporal.activities.pipeline_activities import normalize_batch_activity
 from packages.temporal.activities.storage_activities import (
@@ -54,6 +55,7 @@ from packages.temporal.activities.storage_activities import (
 from packages.temporal.workflows.w1_registry_workflow import Agent1RegistryWorkflow
 from packages.temporal.workflows.federal_ingestion_workflow import FederalIngestionWorkflow
 from packages.temporal.workflows.open_data_ingestion_workflow import OpenDataIngestionWorkflow
+from packages.temporal.workflows.durable_bulk_workflow import DurableBulkAcquisitionWorkflow
 from packages.temporal.workflows.master_orchestrator import MasterOrchestrator
 
 logging.basicConfig(
@@ -92,6 +94,7 @@ async def run_worker():
         run_mcp_lookup_activity,
         run_mcp_enrichment_activity,
         run_mcp_health_check_activity,
+        run_durable_bulk_acquisition_activity,
         normalize_batch_activity,
         ingest_kg_observation_activity,
         storage_query_activity,
@@ -101,6 +104,7 @@ async def run_worker():
         Agent1RegistryWorkflow,
         FederalIngestionWorkflow,
         OpenDataIngestionWorkflow,
+        DurableBulkAcquisitionWorkflow,
     ]
 
     primary_worker = Worker(

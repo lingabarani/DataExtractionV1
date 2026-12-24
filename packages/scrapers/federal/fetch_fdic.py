@@ -47,7 +47,23 @@ except ImportError:
     from geo_validator import format_postal_code
 
 FDIC_API    = "https://banks.data.fdic.gov/api"
-NCUA_URL    = "https://www.ncua.gov/files/publications/analysis/call-report-data-2024-Q4.zip"
+NCUA_PAGE   = "https://ncua.gov/analysis/credit-union-corporate-call-report-data/quarterly-data"
+NCUA_URL    = "https://ncua.gov/files/publications/analysis/call-report-data-2026-09.zip"
+
+
+def resolve_latest_ncua_url() -> str:
+    """Resolve the newest NCUA quarterly call-report ZIP URL from the official NCUA page."""
+    try:
+        import re
+        resp = requests.get(NCUA_PAGE, headers={"User-Agent": "OneExtraction/2.0"}, timeout=15)
+        if resp.status_code == 200:
+            zips = re.findall(r'[^\s"\'<>]*call-report-data-\d{4}-\d{2}\.zip', resp.text)
+            if zips:
+                best = sorted(set(zips))[-1]
+                return best if best.startswith("http") else f"https://ncua.gov{best}"
+    except Exception:
+        pass
+    return NCUA_URL
 OUTPUT_DIR  = Path("output/us/bulk/fdic_ncua")
 BATCH_COMMIT= 100
 
@@ -226,10 +242,11 @@ def fetch_ncua(conn, cur, dry_run: bool, limit: int = 0, stats: dict | None = No
     zip_path = OUTPUT_DIR / "ncua_call_report.zip"
 
     if not (zip_path.exists() and zip_path.stat().st_size > 100_000):
-        print(f"  [*] Downloading NCUA ZIP from {NCUA_URL}...")
+        live_ncua_url = resolve_latest_ncua_url()
+        print(f"  [*] Downloading NCUA ZIP from {live_ncua_url}...")
         try:
             client = get_http_client()
-            if not client.download_file(NCUA_URL, zip_path, timeout=60):
+            if not client.download_file(live_ncua_url, zip_path, timeout=60):
                 print(f"  [!] NCUA download failed")
                 return 0
             print(f"  [+] Downloaded: {zip_path.stat().st_size/1e6:.1f} MB")

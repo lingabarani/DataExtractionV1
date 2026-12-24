@@ -100,16 +100,43 @@ def stream_cms_nppes_zip_to_pg(
     zip_path: Path,
     *,
     orgs_only: bool = True,
-    batch_size: int = 500,
+    persist_individuals: bool = False,
+    batch_size: int = 1000,
     limit: Optional[int] = None,
 ) -> Dict[str, int]:
-    """Streams CMS NPPES CSV from ZIP, filtering deactivated NPIs and optionally orgs only."""
+    """
+    Streams CMS NPPES CSV from ZIP, filtering deactivated NPIs.
+    Organizations (Entity Type Code == 2) -> `staging_companies`.
+    Individual providers (Entity Type Code == 1) -> `staging_people` when `persist_individuals=True`.
+    """
     safe_validate_zip(zip_path)
     read_count = 0
-    persisted = 0
+    persisted_orgs = 0
+    persisted_individuals = 0
     skipped_deactivated = 0
     skipped_individual = 0
-    batch: List[Dict[str, Any]] = []
+    org_batch: List[Dict[str, Any]] = []
+    ind_batch: List[Dict[str, Any]] = []
+
+    def _flush_orgs():
+        nonlocal persisted_orgs
+        if not org_batch:
+            return
+        with conn.cursor() as cur:
+            n, _ = bulk_upsert_staging_records(cur, org_batch, source="CMS_NPI")
+        conn.commit()
+        persisted_orgs += n
+        org_batch.clear()
+
+    def _flush_inds():
+        nonlocal persisted_individuals
+        if not ind_batch:
+            return
+        with conn.cursor() as cur:
+            _, np_count = bulk_upsert_staging_records(cur, ind_batch, source="CMS_NPI")
+        conn.commit()
+        persisted_individuals += np_count
+        ind_batch.clear()
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         csv_members = [m for m in zf.namelist() if m.lower().endswith(".csv") and "fileheader" not in m.lower()]
@@ -117,31 +144,64 @@ def stream_cms_nppes_zip_to_pg(
             with zf.open(member, "r") as bin_fh:
                 text_fh = io.TextIOWrapper(bin_fh, encoding="utf-8", errors="replace", newline="")
                 for row in csv.DictReader(text_fh):
-                    if limit is not None and persisted + len(batch) >= limit:
+                    if limit is not None and (persisted_orgs + persisted_individuals + len(org_batch) + len(ind_batch)) >= limit:
                         break
                     read_count += 1
                     if (row.get("NPI Deactivation Date") or "").strip() and not (row.get("NPI Reactivation Date") or "").strip():
                         skipped_deactivated += 1
                         continue
                     etype = (row.get("Entity Type Code") or "").strip()
-                    if orgs_only and etype != "2":
-                        skipped_individual += 1
-                        continue
                     npi = (row.get("NPI") or "").strip()
-                    org_name = (row.get("Provider Organization Name (Legal Business Name)") or "").strip()
-                    if not npi or not org_name:
+                    if not npi:
                         continue
                     tax = (row.get("Healthcare Provider Taxonomy Code_1") or "").strip() or None
-                    batch.append(
+                    city = (row.get("Provider Business Practice Location Address City Name") or "").strip() or None
+                    state_code = (row.get("Provider Business Practice Location Address State Name") or "").strip()[:10] or None
+                    zip_code = ((row.get("Provider Business Practice Location Address Postal Code") or "").strip()[:5] or None)
+                    phone = (row.get("Provider Business Practice Location Address Telephone Number") or "").strip() or None
+
+                    if etype == "1":
+                        if not persist_individuals or orgs_only:
+                            skipped_individual += 1
+                            continue
+                        first = (row.get("Provider First Name") or "").strip()
+                        last = (row.get("Provider Last Name (Legal Name)") or "").strip()
+                        if not last:
+                            continue
+                        full_name = f"{first} {last}".strip()
+                        ind_batch.append(
+                            {
+                                "id": f"npi_ind_{npi}",
+                                "person_id": f"npi_ind_{npi}",
+                                "company_id": f"npi_prac_{npi}",
+                                "first_name": first or None,
+                                "last_name": last,
+                                "full_name": full_name,
+                                "title": (row.get("Provider Credential Text") or "").strip() or "Healthcare Provider",
+                                "city": city,
+                                "state_code": state_code,
+                                "country": "United States",
+                                "phone": phone,
+                                "raw_payload": {"npi": npi, "entity_type_code": "1", "taxonomy": tax},
+                            }
+                        )
+                        if len(ind_batch) >= batch_size:
+                            _flush_inds()
+                        continue
+
+                    org_name = (row.get("Provider Organization Name (Legal Business Name)") or "").strip()
+                    if not org_name:
+                        continue
+                    org_batch.append(
                         {
                             "id": f"npi_{npi}",
                             "company_id": f"npi_{npi}",
                             "name": org_name,
                             "legal_name": org_name,
-                            "phone": (row.get("Provider Business Practice Location Address Telephone Number") or "").strip() or None,
-                            "city": (row.get("Provider Business Practice Location Address City Name") or "").strip() or None,
-                            "state_code": (row.get("Provider Business Practice Location Address State Name") or "").strip() or None,
-                            "zip_code": ((row.get("Provider Business Practice Location Address Postal Code") or "").strip()[:5] or None),
+                            "phone": phone,
+                            "city": city,
+                            "state_code": state_code,
+                            "zip_code": zip_code,
                             "country": "United States",
                             "industry": "Healthcare Provider Organization",
                             "company_quality_score": 85,
@@ -153,23 +213,16 @@ def stream_cms_nppes_zip_to_pg(
                             },
                         }
                     )
-                    if len(batch) >= batch_size:
-                        with conn.cursor() as cur:
-                            n, _ = bulk_upsert_staging_records(cur, batch, source="CMS_NPI")
-                        conn.commit()
-                        persisted += n
-                        batch.clear()
+                    if len(org_batch) >= batch_size:
+                        _flush_orgs()
 
-    if batch:
-        with conn.cursor() as cur:
-            n, _ = bulk_upsert_staging_records(cur, batch, source="CMS_NPI")
-        conn.commit()
-        persisted += n
-        batch.clear()
+    _flush_orgs()
+    _flush_inds()
 
     return {
         "read": read_count,
-        "persisted": persisted,
+        "persisted": persisted_orgs,
+        "persisted_individuals": persisted_individuals,
         "skipped_deactivated": skipped_deactivated,
         "skipped_individual": skipped_individual,
     }
