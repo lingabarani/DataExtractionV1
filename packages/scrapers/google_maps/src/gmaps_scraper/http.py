@@ -157,6 +157,8 @@ class HttpClient:
             follow_redirects=True,
             http2=False,
             proxy=proxy,
+            # Only the scraper's explicit proxy configuration may route requests.
+            trust_env=False,
         )
 
     @property

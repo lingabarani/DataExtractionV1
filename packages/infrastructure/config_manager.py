@@ -715,6 +715,11 @@ class ConfigManager:
                     yaml_defaults.get("error_threshold_pct", 25.0),
                 )
             ),
+            "cms_default_limit": int(self.get("FEDERAL_CMS_DEFAULT_LIMIT", yaml_defaults.get("cms_default_limit", 50000))),
+            "sec_form_types": [
+                form.strip() for form in str(self.get("FEDERAL_SEC_FORM_TYPES", "10-K,10-Q")).split(",")
+                if form.strip()
+            ],
             "sec_default_mode": str(self.get("FEDERAL_SEC_DEFAULT_MODE", "tickers")).strip().lower(),
             "fdic_default_source": str(self.get("FEDERAL_FDIC_SOURCE", "both")).strip().lower(),
             "cms_download_timeout_seconds": int(self.get("FEDERAL_CMS_DOWNLOAD_TIMEOUT_SECONDS", 180)),
@@ -771,6 +776,7 @@ class ConfigManager:
             "gmaps_tile_max_depth": int(
                 self.get("GEOSPATIAL_GMAPS_TILE_MAX_DEPTH", yaml_defaults.get("gmaps_tile_max_depth", 5))
             ),
+            "gmaps_keep_run_sqlite": str(self.get("GMAPS_KEEP_RUN_SQLITE", "false")).lower() == "true",
             "gmaps_flush_batch_size": int(
                 self.get("GEOSPATIAL_GMAPS_FLUSH_BATCH_SIZE", yaml_defaults.get("gmaps_flush_batch_size", 250))
             ),

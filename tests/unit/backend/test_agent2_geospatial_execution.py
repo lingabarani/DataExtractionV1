@@ -126,8 +126,8 @@ class TestAgent2GeospatialExecution(unittest.TestCase):
         with patch("src.osm_state_collector.OSMStateCollector") as mock_cls, \
              patch("packages.infrastructure.db_connector.get_connection", return_value=mock_conn), \
              patch("packages.infrastructure.db_connector.release_connection"), \
-             patch("packages.infrastructure.staging_writer.bulk_upsert_staging_records", return_value=(1, 0)) as mock_bulk, \
-             patch("packages.infrastructure.staging_writer.upsert_master_locations", return_value=1) as mock_loc:
+             patch("packages.database.repositories.staging_writer.bulk_upsert_staging_records", return_value=(1, 0)) as mock_bulk, \
+             patch("packages.database.repositories.staging_writer.upsert_master_locations", return_value=1) as mock_loc:
             collector_inst = MagicMock()
             collector_inst.progress_data = {}
             collector_inst.process_state.return_value = {

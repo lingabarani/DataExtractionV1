@@ -60,7 +60,7 @@ SEARCH_TERMS = [
 
 
 def _upsert(cur, record: dict):
-    from packages.infrastructure.staging_writer import upsert_staging_record
+    from packages.database.repositories.staging_writer import upsert_staging_record
     upsert_staging_record(cur, record, source="PROPUBLICA")
 
 

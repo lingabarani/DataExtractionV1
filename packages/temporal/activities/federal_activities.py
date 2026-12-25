@@ -7,280 +7,92 @@ CRITICAL: Scrapers run as isolated managed subprocesses in their original direct
 with periodic Temporal heartbeats and structured telemetry parsing.
 """
 
-import asyncio
-from collections import deque
-import json
+from datetime import date
 import logging
-import os
-import re
-import subprocess
-import sys
+from typing import Optional
 import threading
-import time
-from pathlib import Path
-from typing import Any, Dict, List, Optional
 
-try:
-    from temporalio import activity
-except ImportError:
-    class _MockAct:
-        defn = staticmethod(lambda *a, **k: (lambda f: f))
-        heartbeat = staticmethod(lambda *a, **k: None)
-        logger = logging.getLogger("dataextraction.activities.federal.mock")
-    activity = _MockAct()  # type: ignore
-
-PACKAGES_DIR = Path(__file__).resolve().parents[2]
-SCRAPERS_DIR = PACKAGES_DIR / "scrapers" / "federal"
-PYTHON = sys.executable
-logger = logging.getLogger("dataextraction.activities.federal")
-
-# Ensure packages and infrastructure are on sys.path and PYTHONPATH
-if str(PACKAGES_DIR) not in sys.path:
-    sys.path.insert(0, str(PACKAGES_DIR))
-if str(PACKAGES_DIR / "infrastructure") not in sys.path:
-    sys.path.insert(0, str(PACKAGES_DIR / "infrastructure"))
-
+from temporalio import activity
 from packages.infrastructure.config_manager import config_manager
+from packages.integrations.open_directories.registry import build_registry_invocation
+from packages.integrations.open_directories.runner import (
+    ACTIVITY_RESULT_PREFIX,
+    RegistryProcessConfig,
+    parse_scraper_output as _parse_scraper_output,
+    run_scraper,
+    run_managed_scraper,
+)
 
-ACTIVITY_RESULT_PREFIX = "ACTIVITY_RESULT_JSON:"
+logger = logging.getLogger("dataextraction.activities.federal")
 
 
 def _safe_heartbeat(message: str) -> None:
     try:
         activity.heartbeat(message)
-    except Exception:
+    except RuntimeError:
+        # Direct unit/CLI calls do not have a Temporal activity context.
         pass
 
 
-def _parse_scraper_output(script_name: str, stdout_text: str) -> Dict[str, Any]:
-    """Extract structured ACTIVITY_RESULT_JSON marker, falling back to regex summary parsing."""
-    if stdout_text:
-        for line in reversed(stdout_text.splitlines()):
-            stripped = line.strip()
-            if stripped.startswith(ACTIVITY_RESULT_PREFIX):
-                raw_json = stripped[len(ACTIVITY_RESULT_PREFIX):].strip()
-                try:
-                    payload = json.loads(raw_json)
-                    if isinstance(payload, dict):
-                        return payload
-                except Exception as exc:
-                    logger.warning("Malformed %s JSON in %s: %s", ACTIVITY_RESULT_PREFIX, script_name, exc)
-
-        match = re.search(r"Inserted\s*:\s*([\d,]+)", stdout_text, re.IGNORECASE)
-        if match:
-            return {"inserted_count": int(match.group(1).replace(",", ""))}
-        match2 = re.search(r"([\d,]+)\s+inserted", stdout_text, re.IGNORECASE)
-        if match2:
-            return {"inserted_count": int(match2.group(1).replace(",", ""))}
-    return {"inserted_count": 0}
-
-
-def _drain_stream(stream, sink) -> None:
-    try:
-        for line in iter(lambda: stream.readline(8192), ""):
-            sink.append(line)
-    finally:
-        try:
-            stream.close()
-        except Exception:
-            pass
-
-
 def _run_scraper(
-    script_name: str,
-    cli_args: list[str],
-    timeout: Optional[int] = None,
-    heartbeat_interval: Optional[float] = None,
-    *,
-    scope_id: Optional[str] = None,
+    script_name: str, cli_args: list[str], timeout: Optional[int] = None,
+    heartbeat_interval: Optional[float] = None, *, scope_id: Optional[str] = None,
     cancel_event: Optional[threading.Event] = None,
 ) -> dict:
-    """Execute a federal scraper as a managed subprocess with periodic heartbeats."""
-    reg_cfg = config_manager.get_registry_config()
-    eff_timeout = int(timeout if timeout is not None else reg_cfg.get("scraper_timeout_seconds", 7200))
-    eff_hb = float(heartbeat_interval if heartbeat_interval is not None else reg_cfg.get("heartbeat_interval_seconds", 10.0))
-    if eff_timeout <= 0 or eff_hb <= 0:
-        raise ValueError("Registry subprocess timing configuration must be positive")
-    eff_hb = max(eff_hb, 0.5)
-
-    script_path = SCRAPERS_DIR / script_name
-    cmd = [PYTHON, "-u", str(script_path)] + cli_args
-
-    logger.info("Starting %s (args=%s, timeout=%ss)", script_name, cli_args, eff_timeout)
-    _safe_heartbeat(f"Starting {script_name}")
-
-    env = {
-        **os.environ,
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUNBUFFERED": "1",
-        "PYTHONPATH": str(SCRAPERS_DIR.parent.parent.parent),
-    }
-
-    # Only the managed child receives a scope; never inherit a stale parent value.
-    env.pop("DEX_COLLECTION_SCOPE_ID", None)
-    if scope_id is not None:
-        from packages.database.repositories.pipeline_runs import validate_run_id
-        env["DEX_COLLECTION_SCOPE_ID"] = validate_run_id(scope_id)
-
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(SCRAPERS_DIR),
-        env=env,
+    """Backward-compatible direct execution path, with the same runner."""
+    cfg = dict(config_manager.get_registry_config())
+    if timeout is not None:
+        cfg["scraper_timeout_seconds"] = timeout
+    if heartbeat_interval is not None:
+        cfg["heartbeat_interval_seconds"] = heartbeat_interval
+    return run_scraper(
+        script_name, cli_args, config=RegistryProcessConfig.from_mapping(cfg),
+        heartbeat=_safe_heartbeat, scope_id=scope_id, cancel_event=cancel_event,
     )
-
-    # Keep a bounded tail, not the entire output of multi-hour scrapes.
-    max_chunks = int(reg_cfg.get("subprocess_log_chunks", 128))
-    stdout_lines = deque(maxlen=max(1, min(max_chunks, 1024)))
-    stderr_lines = deque(maxlen=max(1, min(max_chunks, 1024)))
-    t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, stdout_lines), daemon=True)
-    t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, stderr_lines), daemon=True)
-    t_out.start()
-    t_err.start()
-
-    start_ts = time.monotonic()
-    last_hb = start_ts
-
-    while proc.poll() is None:
-        now = time.monotonic()
-        elapsed = now - start_ts
-        if (cancel_event is not None and cancel_event.is_set()) or elapsed > eff_timeout:
-            proc.kill()
-            proc.wait(timeout=10)
-            t_out.join(timeout=2)
-            t_err.join(timeout=2)
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Registry subprocess cancelled")
-            raise TimeoutError(f"{script_name} timed out after {eff_timeout}s")
-        if now - last_hb >= eff_hb:
-            _safe_heartbeat(f"Running {script_name} ({int(elapsed)}s)")
-            last_hb = now
-        time.sleep(min(0.5, eff_hb))
-
-    t_out.join(timeout=5)
-    t_err.join(timeout=5)
-
-    stdout_text = "".join(stdout_lines)
-    stderr_text = "".join(stderr_lines)
-    _safe_heartbeat(f"Completed {script_name} exit_code={proc.returncode}")
-
-    if proc.returncode != 0:
-        logger.error("%s failed: exit_code=%d", script_name, proc.returncode)
-        raise RuntimeError(f"{script_name} exited with code {proc.returncode}")
-
-    parsed = _parse_scraper_output(script_name, stdout_text)
-    if "status" not in parsed:
-        raise RuntimeError(f"{script_name} returned no structured completion status")
-    default_source = script_name.replace("fetch_", "").replace(".py", "").upper()
-
-    return {
-        "status": str(parsed.get("status", "SUCCESS")).upper(),
-        "source": parsed.get("source", default_source),
-        "exit_code": proc.returncode,
-        "inserted_count": int(parsed.get("inserted_count", 0) or 0),
-        "error_count": int(parsed.get("error_count", 0) or 0),
-        "skipped_count": int(parsed.get("skipped_count", 0) or 0),
-        "reason": parsed.get("reason"),
-        # Raw subprocess output may contain credentials or source records.
-        "stdout_tail": "",
-        "script": script_name,
-    }
 
 
 async def _run_managed_scraper(script_name: str, cli_args: list[str], args: dict) -> dict:
-    """Stop the child on activity cancellation, including while it runs in a thread."""
-    cancelled = threading.Event()
-    task = asyncio.create_task(asyncio.to_thread(
-        _run_scraper, script_name, cli_args, scope_id=args.get("scope_id"), cancel_event=cancelled
-    ))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        cancelled.set()
-        try:
-            await asyncio.shield(task)
-        except Exception:
-            pass
-        raise
+    return await run_managed_scraper(
+        script_name, cli_args,
+        config=RegistryProcessConfig.from_mapping(config_manager.get_registry_config()),
+        heartbeat=_safe_heartbeat, scope_id=args.get("scope_id"),
+    )
 
 
-# ── Activity Definitions ──────────────────────────────────────────────────────
+async def _run_registry(source: str, args: dict | None) -> dict:
+    args = args or {}
+    invocation = build_registry_invocation(source, args, config_manager.get_registry_config(), today=date.today())
+    return await _run_managed_scraper(invocation.script, list(invocation.arguments), args)
+
 
 @activity.defn(name="run_cms_npi")
 async def run_cms_npi_activity(args: dict) -> dict:
-    args = args or {}
-    cli_args = [
-        "--limit", str(args.get("limit", 50000)),
-        "--mode", str(args.get("mode", "incremental")),
-    ]
-    return await _run_managed_scraper("fetch_cms_npi.py", cli_args, args)
+    return await _run_registry("cms_npi", args)
 
 
 @activity.defn(name="run_sec_edgar")
 async def run_sec_edgar_activity(args: dict) -> dict:
-    args = args or {}
-    reg_cfg = config_manager.get_registry_config()
-    raw_mode = str(args.get("mode", reg_cfg.get("sec_default_mode", "tickers"))).lower()
-    mode = "full" if raw_mode == "full" else "tickers"
-    form_types = ",".join(args.get("form_types", ["10-K", "10-Q"]))
-    cli_args = [
-        "--form-types", form_types,
-        "--mode", mode,
-    ]
-    if "limit" in args and args["limit"] is not None:
-        cli_args += ["--limit", str(args["limit"])]
-    return await _run_managed_scraper("fetch_sec_edgar.py", cli_args, args)
+    return await _run_registry("sec_edgar", args)
 
 
 @activity.defn(name="run_fdic")
 async def run_fdic_activity(args: dict) -> dict:
-    args = args or {}
-    reg_cfg = config_manager.get_registry_config()
-    cli_args = [
-        "--source", str(args.get("source", reg_cfg.get("fdic_default_source", "both"))),
-        "--mode", str(args.get("mode", "incremental")),
-    ]
-    if "limit" in args and args["limit"] is not None:
-        cli_args += ["--limit", str(args["limit"])]
-    return await _run_managed_scraper("fetch_fdic.py", cli_args, args)
+    return await _run_registry("fdic", args)
 
 
 @activity.defn(name="run_usaspending")
 async def run_usaspending_activity(args: dict) -> dict:
-    args = args or {}
-    import datetime
-    current_fy = args.get("fiscal_year", datetime.date.today().year)
-    cli_args = [
-        "--fiscal-year", str(current_fy),
-        "--mode", str(args.get("mode", "incremental")),
-    ]
-    if "limit" in args and args["limit"] is not None:
-        cli_args += ["--limit", str(args["limit"])]
-    return await _run_managed_scraper("fetch_usaspending.py", cli_args, args)
+    return await _run_registry("usaspending", args)
 
 
 @activity.defn(name="run_propublica")
 async def run_propublica_activity(args: dict) -> dict:
-    args = args or {}
-    cli_args = ["--mode", str(args.get("mode", "incremental"))]
-    if args.get("state"):
-        cli_args += ["--state", str(args["state"])]
-    if "limit" in args and args["limit"] is not None:
-        cli_args += ["--limit", str(args["limit"])]
-    return await _run_managed_scraper("fetch_propublica.py", cli_args, args)
+    return await _run_registry("propublica", args)
 
 
 @activity.defn(name="run_sam_gov")
 async def run_sam_gov_activity(args: dict) -> dict:
-    args = args or {}
-    cli_args = ["--mode", str(args.get("mode", "incremental"))]
-    if "limit" in args and args["limit"] is not None:
-        cli_args += ["--limit", str(args["limit"])]
-    return await _run_managed_scraper("fetch_sam_gov.py", cli_args, args)
+    return await _run_registry("sam_gov", args)
 
 
 @activity.defn(name="enrich_gleif_lei")

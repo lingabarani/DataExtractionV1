@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from packages.infrastructure.bulk_downloader import UnifiedBulkDownloader
-from packages.infrastructure.staging_writer import bulk_upsert_staging_records
+from packages.database.repositories.staging_writer import bulk_upsert_staging_records
 
 IRS_EO_BMF_REGIONAL_URLS: Dict[str, str] = {
     "eo1": "https://www.irs.gov/pub/irs-soi/eo1.csv",

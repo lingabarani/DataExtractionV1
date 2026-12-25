@@ -225,3 +225,23 @@ compatibility imports are described in
 `packages/api`, `packages/temporal`, `packages/scrapers`, and other legacy
 modules are still active; this document does not assert that consolidation or
 full seven-stage operational acceptance is complete.
+
+
+### Stage 1 consolidation (increment 3)
+
+The Stage 1 production entry points retain their existing Temporal activity/workflow names.
+The canonical implementation is now split by responsibility:
+
+- `packages/agents/stage_1_discovery/`: deterministic source selection and activity planning.
+- `packages/integrations/open_directories/`: registry CLI invocation/managed process,
+  official API acquisition and durable bulk acquisition.
+- `packages/integrations/google_maps/`: Google Maps acquisition coordination and normalization.
+- `packages/integrations/openstreetmap/`: OSM acquisition coordination, region/POI normalization
+  and non-mutating dry-run grid planning.
+- `packages/database/repositories/`: staging writes, Google Maps writes, Google Maps
+  and OSM checkpoints. Original writer and checkpoint imports are compatibility exports.
+
+Existing CLI scripts, Google Maps HTTP/search/tiling engine and OSM collector remain
+authoritative legacy implementation dependencies. No migration or queue name was changed.
+See [increment 3 qualification](docs/refactoring/CONTROLLED_REFACTOR_INCREMENT_3_STAGE1.md)
+for explicit release limitations, including run-specific OSM checkpoint isolation.

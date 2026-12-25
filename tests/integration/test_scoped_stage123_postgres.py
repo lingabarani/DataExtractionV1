@@ -130,3 +130,19 @@ def test_live_gmaps_checkpoints_do_not_cross_runs(acquire):
     assert b.upsert_tiles([{**tile,"status":"pending","results_count":0}], run_b) == 1
     assert a.load_tiles("US","CA","bank")[0]["status"] == "completed"
     assert b.load_tiles("US","CA","bank")[0]["status"] == "pending"
+
+
+def test_osm_checkpoint_repository_lifecycle_on_disposable_postgres(acquire, monkeypatch, tmp_path):
+    """Verify the moved legacy checkpoint implementation, not cross-run isolation."""
+    from packages.database.repositories import osm_checkpoints
+
+    monkeypatch.setattr(osm_checkpoints, "get_connection", acquire)
+    monkeypatch.setattr(osm_checkpoints, "release_connection", lambda conn: conn.close())
+    store = osm_checkpoints.EnterpriseCheckpointManager(str(tmp_path))
+    state, field, chunk = f"TEST_{uuid4().hex}", "office", "chunk_0001"
+    bbox = (33., -119., 34., -118.)
+    store.init_field(state, "CA", field, "commercial", 1, [{"chunk_id": chunk, "bbox": bbox}])
+    store.mark_chunk_in_progress(state, field, chunk, bbox=bbox)
+    store.mark_chunk_completed(state, field, chunk, records_count=2, raw_path="fixture.json", proc_path="fixture_processed.json")
+    assert store.get_completed_chunk_ids(state, field) == {chunk}
+    assert store.get_field_status(state, field)["completed_chunks"] == 1

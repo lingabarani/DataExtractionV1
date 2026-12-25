@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from packages.infrastructure.bulk_downloader import safe_validate_zip
-from packages.infrastructure.staging_writer import bulk_upsert_staging_records
+from packages.database.repositories.staging_writer import bulk_upsert_staging_records
 
 
 def stream_sec_submissions_zip_to_pg(

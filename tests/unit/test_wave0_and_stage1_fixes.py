@@ -188,7 +188,7 @@ def test_osm_workflow_no_8char_child_id_truncation() -> None:
 
 
 def test_staging_writer_dedup_and_person_id_guard() -> None:
-    src = (REPO_ROOT / "packages" / "infrastructure" / "staging_writer.py").read_text(encoding="utf-8")
+    src = (REPO_ROOT / "packages" / "database" / "repositories" / "staging_writer.py").read_text(encoding="utf-8")
     assert "deduped_companies" in src
     assert "deduped_people" in src
     assert "raw_person_id" in src

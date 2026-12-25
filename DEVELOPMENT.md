@@ -191,3 +191,27 @@ Shutdown: Stop `start.ps1` / `manage.ps1` child processes (Ctrl+C or `Stop-Proce
   for the frontend API security regression test.
 - Do not deploy workflow changes until worker registration, recorded-history
   replay, claim-state migrations, and live Temporal acceptance pass.
+
+
+### Stage 1 extensions (controlled consolidation)
+
+Put deterministic selection and activity argument construction in
+`packages/agents/stage_1_discovery`; put source-specific acquisition in integrations
+and SQL persistence in database repositories. Temporal activity modules bind the
+worker's configuration, heartbeat and connection dependencies, not independent
+implementations. Keep existing workflow/activity names and scheduling inputs
+compatible until historical replay is qualified.
+
+Registry runner settings are supplied by ConfigManager. Optional defaults:
+`FEDERAL_CMS_DEFAULT_LIMIT`, `FEDERAL_SEC_FORM_TYPES`,
+`FEDERAL_SCRAPER_TIMEOUT_SECONDS`, `FEDERAL_SCRAPER_HEARTBEAT_SECONDS` and
+`FEDERAL_SUBPROCESS_LOG_CHUNKS`. A registry execution is not successful without a
+valid source-specific completion receipt; do not emit arbitrary raw stdout in a
+workflow result. Database credentials must be configured on the worker, never in
+durable bulk workflow inputs.
+
+Google Maps source HTTP routing uses explicit scraper proxy settings rather than
+ambient process proxy variables. Arbitrary website verification/crawling ignores
+ambient proxy variables to preserve URL safety. `GMAPS_KEEP_RUN_SQLITE` controls
+diagnostic retention of temporary Google Maps SQLite files (default false).
+Use isolated, explicitly selected test PostgreSQL connections for qualification.

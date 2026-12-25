@@ -21,6 +21,7 @@ Done
 
 | ID | Task | Owner | Reviewer | Status | Branch | Architecture Review |
 |---|---|---|---|---|---|---|
+| P1-STAGE1-CONSOLIDATION-03 | Consolidate Stage 1 planning, source execution, ingestion and checkpoints | Lingabarani (AI-assisted) | Pending review | Review | feature/lingabarani | Compatibility exports retained; scoped OSM isolation and live-source release gates pending |
 | P3-NORM-01 | Add conservative Stage 3 normalization signals and regression tests | AI-assisted; human owner pending | Pending assignment | Review | feature/data | No identity or merge policy change; review pending |
 | P3-BLOCK-01 | Add bounded scope-aware Stage 3 candidate selection and explicit deferral | AI-assisted; human owner pending | Pending assignment | Review | feature/data | Indexed repository and matching rules pending |
 | P3-MATCH-01 | Classify registration equality and conflicts without merge authority | AI-assisted; human owner pending | Pending assignment | Review | feature/data | Evidence validation and merge policy pending |

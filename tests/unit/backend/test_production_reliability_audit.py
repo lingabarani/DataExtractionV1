@@ -29,15 +29,19 @@ class TestProductionReliabilityAudit(unittest.TestCase):
         self.assertIn("from packages.temporal.workflows.master_orchestrator import MasterOrchestrator", content)
 
     def test_federal_activities_use_asyncio_thread(self):
-        """Federal scraper subprocesses must run via asyncio.to_thread to avoid blocking event loop."""
-        activities_file = REPO_ROOT / "packages" / "temporal" / "activities" / "federal_activities.py"
-        content = activities_file.read_text(encoding="utf-8")
-        self.assertIn("await _run_managed_scraper(\"fetch_cms_npi.py\"", content)
-        self.assertIn("await _run_managed_scraper(\"fetch_sec_edgar.py\"", content)
-        self.assertIn("await _run_managed_scraper(\"fetch_fdic.py\"", content)
-        self.assertIn("await _run_managed_scraper(\"fetch_usaspending.py\"", content)
-        self.assertIn("await _run_managed_scraper(\"fetch_propublica.py\"", content)
-        self.assertIn("await _run_managed_scraper(\"fetch_sam_gov.py\"", content)
+        """All registry activity bindings delegate to the same managed runner."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        from packages.temporal.activities import federal_activities
+        from packages.integrations.open_directories.registry import SCRIPTS
+
+        for source, expected_script in SCRIPTS.items():
+            activity_fn = getattr(federal_activities, f"run_{source}_activity")
+            runner = AsyncMock(return_value={"status": "SUCCESS"})
+            with patch.object(federal_activities, "_run_managed_scraper", runner):
+                asyncio.run(activity_fn({"limit": 10}))
+            assert runner.await_args.args[0] == expected_script
+            assert runner.await_args.args[2] == {"limit": 10}
 
     def test_duplicates_router_no_tablesample(self):
         """Duplicates router must not use TABLESAMPLE since us_leads is a PostgreSQL view."""

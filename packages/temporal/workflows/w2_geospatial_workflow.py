@@ -17,12 +17,18 @@ Orchestrates multi-channel spatial & domain discovery:
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from packages.agents.stage_1_discovery.selection import (
+        SUPPORTED_GEOSPATIAL_SOURCES, GEOSPATIAL_SOURCE_ALIASES,
+        GEOSPATIAL_GROUP_ALIASES, resolve_geospatial_sources,
+        _resolve_regions_and_states, resolve_osm_regions,
+    )
+    from packages.agents.stage_1_discovery.planning import build_geospatial_plan
     from packages.temporal.activities.gmaps_activities import (
         run_gmaps_collection_activity,
         run_gmaps_reviews_activity,
@@ -42,151 +48,6 @@ with workflow.unsafe.imports_passed_through():
     from packages.temporal.config import QUEUE_GEOSPATIAL, GEOSPATIAL_RETRY_POLICY
 
 TASK_QUEUE = QUEUE_GEOSPATIAL
-
-SUPPORTED_GEOSPATIAL_SOURCES: Sequence[str] = ("google_maps", "openstreetmap")
-
-GEOSPATIAL_SOURCE_ALIASES: Dict[str, str] = {
-    "google_maps": "google_maps",
-    "gmaps": "google_maps",
-    "google_places": "google_maps",
-    "maps": "google_maps",
-    "openstreetmap": "openstreetmap",
-    "osm": "openstreetmap",
-    "overpass": "openstreetmap",
-}
-
-GEOSPATIAL_GROUP_ALIASES = {"geospatial", "geospatial_sources", "spatial", "both", "all"}
-
-
-def resolve_geospatial_sources(
-    raw_sources: Any,
-    all_supported: Sequence[str] = SUPPORTED_GEOSPATIAL_SOURCES,
-    configured_defaults: Optional[Sequence[str]] = None,
-    *, strict: bool = True,
-) -> List[str]:
-    """
-    Resolves UI/API source selections or aliases into canonical Agent 2 channels.
-    Ignores unrelated sources (e.g. 'sec_edgar', 'registry_sources').
-    When raw_sources is None, uses configured_defaults or all_supported.
-    When an explicit list excluding any geospatial source is given, returns [].
-    """
-    defaults = [s for s in (configured_defaults if strict and configured_defaults is not None else configured_defaults or all_supported) if s in all_supported]
-    if not defaults and not strict:
-        defaults = list(all_supported)
-
-    if raw_sources is None:
-        return list(defaults)
-
-    if isinstance(raw_sources, dict):
-        selected = [k for k, v in raw_sources.items() if v]
-    elif isinstance(raw_sources, str):
-        selected = [s.strip() for s in raw_sources.split(",") if s.strip()]
-    elif isinstance(raw_sources, (list, tuple, set)):
-        selected = [str(s).strip() for s in raw_sources if str(s).strip()]
-    else:
-        return list(defaults)
-
-    excluded = {GEOSPATIAL_SOURCE_ALIASES.get(str(k).lower().replace("-", "_").replace(" ", "_"))
-                for k, enabled in raw_sources.items() if not enabled} if strict and isinstance(raw_sources, dict) else set()
-    resolved: List[str] = []
-    seen = set()
-    for item in selected:
-        key = item.lower().replace("-", "_").replace(" ", "_")
-        if key in GEOSPATIAL_GROUP_ALIASES:
-            for src in defaults:
-                if src not in seen and src not in excluded:
-                    seen.add(src)
-                    resolved.append(src)
-            continue
-        mapped = GEOSPATIAL_SOURCE_ALIASES.get(key)
-        if mapped and mapped in all_supported and mapped not in seen and mapped not in excluded:
-            seen.add(mapped)
-            resolved.append(mapped)
-
-    return resolved
-
-
-def _resolve_regions_and_states(
-    config: Dict[str, Any],
-    geo_defaults: Dict[str, Any],
-    cancelled_regions: set[str],
-) -> tuple[List[str], List[str]]:
-    """
-    Derives active GMaps regions and OSM two-letter US states from workflow config,
-    countries selection, and centralized geospatial_defaults.
-    Preserves explicit config['regions'] / config['states'] when supplied.
-    """
-    us_defaults = list(geo_defaults.get("us_regions") or ["US-CA", "US-TX", "US-NY"])
-    mx_defaults = list(geo_defaults.get("mx_regions") or ["MX-CMX", "MX-JAL", "MX-NLE"])
-
-    if "regions" in config and config["regions"] is not None:
-        raw_regions = list(config["regions"])
-    else:
-        raw_countries = config.get("countries") or geo_defaults.get("default_countries") or ["US"]
-        raw_regions = []
-        for c in raw_countries:
-            cu = str(c).strip().upper()
-            if cu in ("US", "USA", "UNITED STATES", "GLOBAL"):
-                for r in us_defaults:
-                    if r not in raw_regions:
-                        raw_regions.append(r)
-            if cu in ("MX", "MEXICO", "GLOBAL"):
-                for r in mx_defaults:
-                    if r not in raw_regions:
-                        raw_regions.append(r)
-        if not raw_regions and not config.get("scope_id"):
-            raw_regions = list(us_defaults)
-
-    active_regions = [r for r in raw_regions if str(r).upper() not in cancelled_regions]
-
-    if "states" in config and config["states"] is not None:
-        raw_states = list(config["states"])
-    else:
-        raw_states = []
-        for r in active_regions:
-            ru = str(r).strip().upper()
-            if ru.startswith("US-") and len(ru) > 3:
-                st = ru.split("-", 1)[1]
-                if st not in raw_states:
-                    raw_states.append(st)
-
-    active_states = [
-        s for s in raw_states
-        if str(s).upper() not in cancelled_regions and f"US-{str(s).upper()}" not in cancelled_regions
-    ]
-    return active_regions, active_states
-
-
-def resolve_osm_regions(
-    config: Dict[str, Any],
-    geo_defaults: Dict[str, Any],
-    cancelled_regions: set[str],
-    active_regions: Optional[List[str]] = None,
-) -> List[str]:
-    """
-    Resolves OSM target regions covering BOTH US states (two-letter codes)
-    and Mexican federal entities (MX-XXX ISO codes).
-    Honors explicit config['states'] or config['osm_regions'] when supplied.
-    """
-    _, us_states = _resolve_regions_and_states(config, geo_defaults, cancelled_regions)
-    osm_targets: List[str] = list(us_states)
-
-    if config.get("osm_regions") is not None:
-        raw_osm = list(config["osm_regions"])
-        return [
-            str(r).strip() for r in raw_osm
-            if str(r).strip() and str(r).strip().upper() not in cancelled_regions
-        ]
-
-    # Add Mexico entities from explicit regions or countries=['MX', 'GLOBAL']
-    region_pool = active_regions if active_regions is not None else _resolve_regions_and_states(config, geo_defaults, cancelled_regions)[0]
-    for r in region_pool:
-        ru = str(r).strip().upper()
-        if ru.startswith("MX-") and ru not in cancelled_regions and ru not in osm_targets:
-            osm_targets.append(ru)
-
-    return osm_targets
-
 
 @workflow.defn(name="Agent2GeospatialWorkflow")
 class Agent2GeospatialWorkflow:
@@ -280,41 +141,12 @@ class Agent2GeospatialWorkflow:
                 "results": {},
             }
 
-        # Derive per-task limit from data_count & central defaults
-        default_limit = int(geo_defaults.get("default_batch_limit", 50) or 50)
-        raw_data_count = config.get("data_count")
-        task_slots = (len(active_regions) if run_gmaps else 0) + (len(osm_regions) if run_osm else 0)
-        per_task_limit = default_limit
-        if raw_data_count is not None:
-            try:
-                dc_int = int(raw_data_count)
-                if dc_int > 0 and task_slots > 0:
-                    per_task_limit = max(1, min(default_limit, (dc_int + task_slots - 1) // task_slots))
-            except (TypeError, ValueError):
-                pass
-
-        tile_config = dict(config.get("tile_config") or {})
-        tile_config.setdefault("limit", per_task_limit)
-        if config.get("dry_run") is not None:
-            tile_config.setdefault("dry_run", bool(config["dry_run"]))
-
-        osm_config = dict(config.get("osm_config") or {})
-        if config.get("scope_id"):
-            tile_config["scope_id"] = config["scope_id"]
-            osm_config["scope_id"] = config["scope_id"]
-        osm_config.setdefault("limit", per_task_limit)
-        if "target_fields" not in osm_config and "fields" not in osm_config and geo_defaults.get("osm_fields"):
-            osm_config["target_fields"] = geo_defaults["osm_fields"]
-        if "max_chunks_per_field" not in osm_config and geo_defaults.get("osm_max_chunks_per_field"):
-            osm_config["max_chunks_per_field"] = geo_defaults["osm_max_chunks_per_field"]
-        if config.get("dry_run") is not None:
-            osm_config.setdefault("dry_run", bool(config["dry_run"]))
-
-        raw_categories = config.get("categories") or geo_defaults.get("gmaps_categories")
-        if raw_categories and isinstance(raw_categories, (list, tuple)) and len(raw_categories) > 1:
-            gmaps_categories = [str(c).strip() for c in raw_categories if str(c).strip()]
-        else:
-            gmaps_categories = [str(config.get("category") or geo_defaults.get("gmaps_category") or "commercial")]
+        plan = build_geospatial_plan(
+            config, geo_defaults, active_regions, osm_regions, run_gmaps, run_osm,
+        )
+        tile_config = plan.tile_config
+        osm_config = plan.osm_config
+        gmaps_categories = plan.gmaps_categories
 
         await workflow.wait_condition(lambda: not self._paused)
 

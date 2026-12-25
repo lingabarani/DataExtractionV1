@@ -1,31 +1,30 @@
-"""
-DataExtraction — Legacy Agents Shim (Deprecated)
-================================================
-This package has been relocated to `packages.supervisor` to eliminate polysemy.
-All symbols are re-exported here for strict backward compatibility.
-"""
-
+"""Business-stage agents; older supervisor symbols remain lazy compatibility exports."""
+from importlib import import_module
 import warnings
 
-warnings.warn(
-    "packages.agents has been renamed to packages.supervisor. "
-    "Please update your imports to packages.supervisor.",
-    DeprecationWarning,
-    stacklevel=2,
-)
+_LEGACY_EXPORTS = {
+    "AgentDecision": "packages.supervisor.base_supervisor",
+    "BaseAgent": "packages.supervisor.base_supervisor",
+    "BaseSupervisor": "packages.supervisor.base_supervisor",
+    "DataQualityAgent": "packages.supervisor.quality_monitor",
+    "QualityMonitor": "packages.supervisor.quality_monitor",
+    "ResourceManagerAgent": "packages.supervisor.resource_monitor",
+    "ResourceMonitor": "packages.supervisor.resource_monitor",
+    "tools": "packages.supervisor.tools",
+}
 
-from packages.supervisor import tools
-from packages.supervisor.base_supervisor import AgentDecision, BaseAgent, BaseSupervisor
-from packages.supervisor.quality_monitor import DataQualityAgent, QualityMonitor
-from packages.supervisor.resource_monitor import ResourceManagerAgent, ResourceMonitor
+__all__ = list(_LEGACY_EXPORTS)
 
-__all__ = [
-    "AgentDecision",
-    "BaseAgent",
-    "BaseSupervisor",
-    "DataQualityAgent",
-    "QualityMonitor",
-    "ResourceManagerAgent",
-    "ResourceMonitor",
-    "tools",
-]
+
+def __getattr__(name: str):
+    if name not in _LEGACY_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    warnings.warn(
+        f"packages.agents.{name} is a legacy supervisor export; use packages.supervisor instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    module = import_module(_LEGACY_EXPORTS[name])
+    value = module if name == "tools" else getattr(module, name)
+    globals()[name] = value
+    return value

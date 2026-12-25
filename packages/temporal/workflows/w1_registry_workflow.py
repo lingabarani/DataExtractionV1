@@ -16,9 +16,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from packages.agents.stage_1_discovery.selection import (
+        GROUP_SOURCE_ALIASES, SOURCE_ALIASES, resolve_registry_sources,
+    )
+    from packages.agents.stage_1_discovery.planning import registry_activity_config
     from packages.temporal.activities.federal_activities import (
         run_cms_npi_activity,
         run_sec_edgar_activity,
@@ -32,27 +35,6 @@ with workflow.unsafe.imports_passed_through():
 
 TASK_QUEUE = QUEUE_REGISTRY
 
-GROUP_SOURCE_ALIASES = {
-    "registry_sources",
-    "federal",
-    "federal_sources",
-    "official_registries",
-    "all",
-    "*",
-}
-
-SOURCE_ALIASES = {
-    "cms": "cms_npi",
-    "npi": "cms_npi",
-    "sec": "sec_edgar",
-    "edgar": "sec_edgar",
-    "fdic_ncua": "fdic",
-    "fdic_banks": "fdic",
-    "usa_spending": "usaspending",
-    "propublica_990": "propublica",
-    "sam": "sam_gov",
-}
-
 
 def _safe_wf_now() -> datetime:
     try:
@@ -62,44 +44,6 @@ def _safe_wf_now() -> datetime:
     except Exception:
         pass
     return datetime.now(timezone.utc)
-
-
-def resolve_registry_sources(
-    raw_sources: Any,
-    all_supported: List[str],
-    configured_defaults: List[str] | None = None,
-    *, strict: bool = True,
-) -> List[str]:
-    """
-    Expands UI/API source groups (e.g. 'registry_sources') into concrete
-    Agent 1 scraper keys while preserving operator exclusions.
-    """
-    defaults = [s for s in (configured_defaults if strict and configured_defaults is not None else configured_defaults or all_supported) if s in all_supported]
-    if not defaults and not strict:
-        defaults = list(all_supported)
-
-    if raw_sources is None:
-        return defaults
-
-    if isinstance(raw_sources, dict):
-        requested = [str(k).strip().lower() for k, enabled in raw_sources.items() if enabled]
-    elif isinstance(raw_sources, str):
-        requested = [s.strip().lower() for s in raw_sources.split(",") if s.strip()]
-    else:
-        requested = [str(s).strip().lower() for s in raw_sources if str(s).strip()]
-
-    excluded = {SOURCE_ALIASES.get(str(k).strip().lower(), str(k).strip().lower())
-                for k, enabled in raw_sources.items() if not enabled} if strict and isinstance(raw_sources, dict) else set()
-    resolved: List[str] = []
-    for item in requested:
-        canonical = SOURCE_ALIASES.get(item, item)
-        if canonical in GROUP_SOURCE_ALIASES:
-            for src in defaults:
-                if src not in resolved and src not in excluded:
-                    resolved.append(src)
-        elif canonical in all_supported and canonical not in resolved and canonical not in excluded:
-            resolved.append(canonical)
-    return resolved
 
 
 @workflow.defn(name="Agent1RegistryWorkflow")
@@ -190,16 +134,7 @@ class Agent1RegistryWorkflow:
             self._current_source = source_name
             workflow.logger.info("[Agent 1] Ingesting registry source: %s", source_name)
 
-            source_cfg = dict(config.get(source_name, {"mode": default_mode}))
-            source_cfg.setdefault("mode", default_mode)
-            if config.get("scope_id"):
-                source_cfg["scope_id"] = config["scope_id"]
-            if "data_count" in config and "limit" not in source_cfg:
-                source_cfg["limit"] = config["data_count"]
-            if source_name == "sec_edgar" and "sec_default_mode" in config and "mode" not in config.get(source_name, {}):
-                source_cfg["mode"] = config["sec_default_mode"]
-            if source_name == "fdic" and "fdic_default_source" in config and "source" not in source_cfg:
-                source_cfg["source"] = config["fdic_default_source"]
+            source_cfg = registry_activity_config(config, source_name, default_mode)
 
             try:
                 res = await workflow.execute_activity(

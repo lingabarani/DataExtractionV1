@@ -15,7 +15,7 @@ import logging
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from packages.infrastructure.staging_writer import upsert_staging_record
+from packages.database.repositories.staging_writer import upsert_staging_record
 
 logger = logging.getLogger("dataextraction.federal_postgres_writer")
 

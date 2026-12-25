@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from src.config import OverpassConfig, default_config
-from src.checkpoint import EnterpriseCheckpointManager
+from packages.database.repositories.osm_checkpoints import EnterpriseCheckpointManager
 from src.quadtree import AdaptiveQuadtree, split_bounding_box
 from src.sources.osm_overpass import (
     OpenStreetMapSource,
@@ -628,36 +628,8 @@ class OSMStateCollector:
         """
         Divides a state bounding box into a grid of manageable geographic chunks (default 0.5 degrees).
         """
-        step = chunk_step or self.chunk_size_deg
-        if state_name not in STATE_BOUNDING_BOXES:
-            raise ValueError(f"State '{state_name}' not found in bounding box registry")
-
-        min_lat, min_lon, max_lat, max_lon = STATE_BOUNDING_BOXES[state_name]
-        chunks: List[Dict[str, Any]] = []
-        chunk_num = 1
-
-        curr_lat = min_lat
-        while curr_lat < max_lat:
-            next_lat = min(curr_lat + step, max_lat)
-            curr_lon = min_lon
-            while curr_lon < max_lon:
-                next_lon = min(curr_lon + step, max_lon)
-                chunk_id = f"chunk_{chunk_num:04d}"
-                chunks.append({
-                    "chunk_id": chunk_id,
-                    "index": chunk_num,
-                    "bbox": (
-                        round(curr_lat, 4),
-                        round(curr_lon, 4),
-                        round(next_lat, 4),
-                        round(next_lon, 4)
-                    )
-                })
-                chunk_num += 1
-                curr_lon = next_lon
-            curr_lat = next_lat
-
-        return chunks
+        from packages.integrations.openstreetmap.planning import generate_state_chunks
+        return generate_state_chunks(state_name, STATE_BOUNDING_BOXES, chunk_step or self.chunk_size_deg)
 
     def _setup_state_logger(self, state_name: str) -> logging.Logger:
         """Sets up a state-specific file logger: logs/osm_<state_slug>_YYYYMMDD.log."""

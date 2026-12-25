@@ -69,7 +69,7 @@ BATCH_COMMIT= 100
 
 
 def _upsert(cur, record: dict, source: Optional[str] = None):
-    from packages.infrastructure.staging_writer import upsert_staging_record
+    from packages.database.repositories.staging_writer import upsert_staging_record
     resolved_source = source or record.get("api_source") or "FDIC"
     upsert_staging_record(cur, record, source=resolved_source)
 
