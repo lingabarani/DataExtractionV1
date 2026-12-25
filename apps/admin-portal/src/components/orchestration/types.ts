@@ -91,13 +91,14 @@ export interface StageTelemetry {
   id: string;
   name: string;
   agent_num: number;
-  status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "SKIPPED";
+  status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "SKIPPED" | "PARTIAL" | "BLOCKED" | "PAUSED";
   started_at?: string;
   finished_at?: string;
   duration_seconds: number;
   records_in: number;
   records_out: number;
   error?: string;
+  reason?: string;
 }
 
 export interface LiveKPIMetrics {
@@ -217,9 +218,11 @@ export interface DLQRecord {
 }
 
 export interface WorkflowStatusResponse {
+  pipeline_scope?: "FULL" | "STAGES_1_3";
+  scope_id?: string | null;
   workflow_id: string;
   run_id?: string;
-  status: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED" | "PAUSED" | "TERMINATED";
+  status: "IDLE" | "ACCEPTED" | "RUNNING" | "COMPLETED" | "FAILED" | "PAUSED" | "TERMINATED" | "CANCELLED" | "PARTIAL" | "BLOCKED";
   current_stage: string;
   current_agent: string;
   elapsed_seconds: number;
@@ -235,6 +238,7 @@ export interface WorkflowStatusResponse {
 }
 
 export interface StartScrapingPayload {
+  pipeline_scope?: "FULL" | "STAGES_1_3";
   data_count: number;
   countries: string[];
   sources: {

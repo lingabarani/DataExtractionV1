@@ -136,8 +136,10 @@ class Agent6SearchSyncWorkflow:
             except Exception as exc:
                 self._results["opensearch_sync"] = {"status": "FAILED", "error": str(exc)}
 
-        self._step = "COMPLETED"
-        self._status = "COMPLETED"
+        self._status = ("PARTIAL" if any(result.get("status") == "FAILED"
+                                        for result in self._results.values())
+                        else "COMPLETED")
+        self._step = self._status
 
         synced_count = 0
         if "opensearch_sync" in self._results and isinstance(self._results["opensearch_sync"], dict):

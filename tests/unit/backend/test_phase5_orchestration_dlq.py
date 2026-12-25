@@ -307,7 +307,7 @@ class TestStructuredLoggingAndMasking(unittest.TestCase):
         self.assertEqual(parsed["service"], "oneextraction-api")
         self.assertEqual(parsed["run_id"], "run_abc123")
         self.assertEqual(parsed["duration_ms"], 45.67)
-        self.assertEqual(parsed["metadata"]["user_email"], "admin@oneextraction.io")
+        self.assertEqual(parsed["metadata"]["user_email"], "[PII_REDACTED]")
         self.assertEqual(parsed["metadata"]["password"], "[REDACTED]")
 
     def test_bound_logger_timed_context_manager(self):

@@ -21,6 +21,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from packages.temporal.activities.scoped_identity_activities import qualify_scoped_identity_activity
     from packages.temporal.activities.pipeline_activities import (
         normalize_batch_activity,
         deduplicate_batch_activity,
@@ -87,10 +88,39 @@ class Agent3IdentityWorkflow:
     async def run(self, config: dict = None) -> dict:
         config = config or {}
         self._status = "RUNNING"
+        if config.get("scope_id"):
+            self._step = "SCOPED_IDENTITY_EVIDENCE"
+            await workflow.wait_condition(lambda: not self._paused)
+            outcome = await workflow.execute_activity(
+                qualify_scoped_identity_activity,
+                args=[config["scope_id"], config["batch_size"]],
+                task_queue=TASK_QUEUE,
+                start_to_close_timeout=timedelta(hours=1),
+                retry_policy=IDENTITY_RETRY_POLICY,
+            )
+            self._status = outcome["status"]
+            self._step = self._status
+            self._results["scope"] = outcome
+            return outcome
         target_table = config.get("target_table", "staging_dataextraction.staging_companies")
         batch_size = config.get("batch_size", 5000)
 
         workflow.logger.info("[Agent 3] Identity Resolution started on queue: %s", TASK_QUEUE)
+        # Preserve command compatibility when replaying pre-change histories.
+        strict_steps = workflow.patched("identity-required-step-gates-v1")
+
+        def blocked_after(step: str) -> Optional[dict]:
+            if not strict_steps or self._results[step].get("status") == "SUCCESS":
+                return None
+            self._status = "PARTIAL" if self._results[step].get("status") == "PARTIAL" else "FAILED"
+            self._step = self._status
+            return {"status": self._status, "reason": f"Required identity step {step} did not succeed",
+                    "results": self._results}
+
+        if strict_steps:
+            batch_size = int(config.get("batch_size") or config.get("data_count") or batch_size)
+            if not 1 <= batch_size <= 100000:
+                return {"status": "FAILED", "reason": "Identity batch size outside supported range"}
 
         # ── Step 1: Legal Entity Normalization ─────────────────────────────────
         self._step = "NORMALIZATION"
@@ -107,6 +137,10 @@ class Agent3IdentityWorkflow:
         except Exception as exc:
             self._results["normalization"] = {"status": "FAILED", "error": str(exc)}
 
+        blocked = blocked_after("normalization")
+        if blocked is not None:
+            return blocked
+
         # ── Step 2: Tax Identifier Validation (EIN/TIN/RFC) ────────────────────
         self._step = "TAX_VALIDATION"
         await workflow.wait_condition(lambda: not self._paused)
@@ -122,6 +156,10 @@ class Agent3IdentityWorkflow:
         except Exception as exc:
             self._results["tax_validation"] = {"status": "FAILED", "error": str(exc)}
 
+        blocked = blocked_after("tax_validation")
+        if blocked is not None:
+            return blocked
+
         # ── Step 3: Probabilistic Deduplication & Entity Resolution ───────────
         self._step = "DEDUPLICATION"
         await workflow.wait_condition(lambda: not self._paused)
@@ -136,6 +174,10 @@ class Agent3IdentityWorkflow:
             self._results["deduplication"] = {"status": "SUCCESS", **dedup_res}
         except Exception as exc:
             self._results["deduplication"] = {"status": "FAILED", "error": str(exc)}
+
+        blocked = blocked_after("deduplication")
+        if blocked is not None:
+            return blocked
 
         # ── Step 4: Populate Pre-Master Working Organizations Canvas ──────────
         # Sprint 2 Redirection: Canonical entities are materialized directly into
@@ -154,6 +196,10 @@ class Agent3IdentityWorkflow:
             self._results["populate_working_layer"] = {"status": "SUCCESS", **pop_res}
         except Exception as exc:
             self._results["populate_working_layer"] = {"status": "FAILED", "error": str(exc)}
+
+        blocked = blocked_after("populate_working_layer")
+        if blocked is not None:
+            return blocked
 
         # ── Step 5: Identity Cluster Membership & Canonical Working Record ────
         self._step = "CLUSTER_RESOLUTION"

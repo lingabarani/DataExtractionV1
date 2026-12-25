@@ -58,31 +58,43 @@ class PgGmapsTileCheckpointStore:
     Enables crash-safe resume across Temporal workers without SQLite file collisions.
     """
 
-    def __init__(self, get_conn_fn, release_conn_fn):
+    def __init__(self, get_conn_fn, release_conn_fn, *, scoped_run_id=None):
         self._get_conn = get_conn_fn
         self._release_conn = release_conn_fn
+        self._scoped_run_id = scoped_run_id
+        self.strict = scoped_run_id is not None
+        self._table = ("staging_dataextraction.pipeline_gmaps_tile_checkpoints" if self.strict
+                       else "raw_dataextraction.gmaps_tile_checkpoints")
+        self._conflict = "run_id, tile_id" if self.strict else "tile_id"
+
 
     def load_tiles(self, country_code: str, region_code: str, category: str) -> List[Dict[str, Any]]:
         conn = self._get_conn()
         if not conn:
+            if self.strict:
+                raise RuntimeError("Scoped GMaps checkpoint database unavailable")
             return []
         try:
             with conn.cursor() as cur:
+                run_filter = " AND run_id = %s" if self.strict else ""
+                scope_params = (self._scoped_run_id,) if self.strict else ()
                 cur.execute(
-                    """
+                    f"""
                     SELECT tile_id, parent_tile_id, run_id, country_code, region_code, category,
                            min_lat, max_lat, min_lng, max_lng, center_lat, center_lng,
                            span_deg, depth, status, results_count, attempts, last_error,
                            updated_at, completed_at
-                    FROM raw_dataextraction.gmaps_tile_checkpoints
-                    WHERE country_code = %s AND region_code = %s AND category = %s
+                    FROM {self._table}
+                    WHERE country_code = %s AND region_code = %s AND category = %s {run_filter}
                     ORDER BY depth ASC, tile_id ASC
                     """,
-                    (country_code.upper(), region_code.upper(), category),
+                    (country_code.upper(), region_code.upper(), category, *scope_params),
                 )
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
         except Exception as exc:
+            if self.strict:
+                raise
             logger.debug("Could not load PG tile checkpoints: %s", exc)
             return []
         finally:
@@ -93,6 +105,8 @@ class PgGmapsTileCheckpointStore:
             return 0
         conn = self._get_conn()
         if not conn:
+            if self.strict:
+                raise RuntimeError("Scoped GMaps checkpoint database unavailable")
             return 0
         try:
             from psycopg2.extras import execute_values
@@ -103,7 +117,7 @@ class PgGmapsTileCheckpointStore:
                     continue
                 dedup[tid] = (
                     tid,
-                    t.get("run_id") or run_id,
+                    self._scoped_run_id or t.get("run_id") or run_id,
                     str(t.get("region_code") or "").upper(),
                     str(t.get("country_code") or "US").upper(),
                     str(t.get("category") or ""),
@@ -130,23 +144,23 @@ class PgGmapsTileCheckpointStore:
                 if hasattr(cur, "mogrify"):
                     execute_values(
                         cur,
-                        """
-                        INSERT INTO raw_dataextraction.gmaps_tile_checkpoints (
+                        f"""
+                        INSERT INTO {self._table} AS checkpoint (
                             tile_id, run_id, region_code, country_code, category,
                             parent_tile_id, min_lat, max_lat, min_lng, max_lng,
                             center_lat, center_lng, span_deg, depth, status,
                             results_count, pages_fetched, attempts, last_error,
                             updated_at, completed_at
                         ) VALUES %s
-                        ON CONFLICT (tile_id) DO UPDATE SET
+                        ON CONFLICT ({self._conflict}) DO UPDATE SET
                             run_id = EXCLUDED.run_id,
                             status = EXCLUDED.status,
-                            results_count = GREATEST(EXCLUDED.results_count, gmaps_tile_checkpoints.results_count),
-                            pages_fetched = GREATEST(EXCLUDED.pages_fetched, gmaps_tile_checkpoints.pages_fetched),
-                            attempts = GREATEST(EXCLUDED.attempts, gmaps_tile_checkpoints.attempts),
+                            results_count = GREATEST(EXCLUDED.results_count, checkpoint.results_count),
+                            pages_fetched = GREATEST(EXCLUDED.pages_fetched, checkpoint.pages_fetched),
+                            attempts = GREATEST(EXCLUDED.attempts, checkpoint.attempts),
                             last_error = EXCLUDED.last_error,
                             updated_at = NOW(),
-                            completed_at = COALESCE(EXCLUDED.completed_at, gmaps_tile_checkpoints.completed_at)
+                            completed_at = COALESCE(EXCLUDED.completed_at, checkpoint.completed_at)
                         """,
                         rows,
                         template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s)",
@@ -159,6 +173,8 @@ class PgGmapsTileCheckpointStore:
                 conn.rollback()
             except Exception:
                 pass
+            if self.strict:
+                raise
             logger.debug("Could not upsert PG tile checkpoints: %s", exc)
             return 0
         finally:
@@ -277,7 +293,8 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
     db.init_schema()
     orchestrator = PipelineOrchestrator(db, cfg)
     http_client = HttpClient(cfg)
-    pg_checkpoint_store = None if dry_run else PgGmapsTileCheckpointStore(_get_postgres_connection, _release_postgres_connection)
+    pg_checkpoint_store = None if dry_run else PgGmapsTileCheckpointStore(_get_postgres_connection, _release_postgres_connection,
+        scoped_run_id=run_id if tile_config.get("scope_id") else None)
 
     try:
         region_info = get_region(country_code, region_code)
@@ -295,8 +312,10 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
     kg_enabled = bool(geo_cfg.get("kg_observation_enabled", True))
     flush_batch_size = int(tile_config.get("flush_batch_size") or geo_cfg.get("gmaps_flush_batch_size", 250))
 
+    kg_failed_batches = 0
+
     async def _on_places_batch(batch_places: List[Dict[str, Any]]) -> None:
-        nonlocal pg_inserted, locations_upserted, kg_observation_batches
+        nonlocal pg_inserted, locations_upserted, kg_observation_batches, kg_failed_batches
         if not batch_places:
             return
         conn = _get_postgres_connection()
@@ -307,6 +326,7 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
                 conn,
                 batch_places,
                 source_label=CANONICAL_GMAPS_SOURCE,
+                **({"scope_id": tile_config["scope_id"]} if tile_config.get("scope_id") else {}),
             )
             batch_ins = int(pg_res.get("inserted_or_updated", 0))
             batch_loc = int(pg_res.get("locations_upserted", 0))
@@ -325,6 +345,7 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
                     conn.commit()
                     kg_observation_batches += 1
                 except Exception as kg_err:
+                    kg_failed_batches += 1
                     try:
                         conn.rollback()
                     except Exception:
@@ -389,6 +410,7 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
             max_tiles_per_region=int(tile_config.get("max_tiles_per_region", getattr(cfg, "max_tiles_per_region", 5000))),
             max_pages_per_tile=int(tile_config.get("max_pages_per_tile", getattr(cfg, "max_pages_per_tile", 3))),
             flush_batch_size=flush_batch_size,
+            **({"strict_collection": True} if tile_config.get("scope_id") else {}),
         )
 
         collected_count = getattr(res, "total_unique", int(res))
@@ -404,6 +426,8 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
 
     except Exception as exc:
         act_logger.error("GMaps collection error for %s/%s: %s", region, category, exc, exc_info=True)
+        if tile_config.get("scope_id"):
+            raise
         return {
             "region": region,
             "category": category,
@@ -449,7 +473,8 @@ async def run_gmaps_collection_activity(region: str, category: str, tile_config:
         "locations_upserted": locations_upserted,
         "kg_observation_batches": kg_observation_batches,
         "run_id": run_id,
-        "status": "SUCCESS",
+        "status": "PARTIAL" if kg_failed_batches else "SUCCESS",
+        "kg_failed_batches": kg_failed_batches,
     }
 
 

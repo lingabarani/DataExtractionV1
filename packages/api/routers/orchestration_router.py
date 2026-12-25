@@ -15,7 +15,8 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -96,6 +97,14 @@ STAGE_METADATA: Dict[str, Dict[str, Any]] = {
         "progress_pct": 30,
         "metric_key": "spatial_standardized",
     },
+    "WEBSITE_INTELLIGENCE": {
+        "name": "Website Intelligence & Enrichment",
+        "agent": "Agent 8 (Website Intelligence)",
+        "agent_num": 8,
+        "queue": "website-intelligence-queue",
+        "progress_pct": 40,
+        "metric_key": "websites_crawled",
+    },
     "IDENTITY_RESOLUTION": {
         "name": "Identity Resolution & Splink",
         "agent": "Agent 3 (Identity Resolution)",
@@ -157,7 +166,7 @@ STAGE_METADATA: Dict[str, Dict[str, Any]] = {
 
 def _normalize_saga_status_for_ui(status_payload: Dict[str, Any]) -> Dict[str, Any]:
     phase = str(status_payload.get("phase", "REGISTRY_INGESTION")).upper()
-    meta = STAGE_METADATA.get(phase, STAGE_METADATA["REGISTRY_INGESTION"])
+    meta = STAGE_METADATA.get(phase, {"agent": "SAGA MONITOR", "queue": "", "metric_key": "records_ingested", "progress_pct": 0})
     status_val = str(status_payload.get("status", "RUNNING")).upper()
     metrics = dict(status_payload.get("metrics") or {})
     results = dict(status_payload.get("results") or {})
@@ -175,10 +184,8 @@ def _normalize_saga_status_for_ui(status_payload: Dict[str, Any]) -> Dict[str, A
             continue
         stage_res = results.get(p_key) or results.get(p_key.lower()) or {}
         explicit_status = str(stage_res.get("status", "")).upper()
-        if explicit_status in ("COMPLETED", "FAILED", "SKIPPED", "RUNNING", "PAUSED", "COMPLETED_WITH_ERRORS"):
-            st = "COMPLETED" if explicit_status == "COMPLETED_WITH_ERRORS" else explicit_status
-        elif status_val == "COMPLETED" or idx < current_idx:
-            st = "COMPLETED"
+        if explicit_status in ("COMPLETED", "FAILED", "SKIPPED", "RUNNING", "PAUSED", "COMPLETED_WITH_ERRORS", "PARTIAL", "BLOCKED", "NO_ENRICHMENT"):
+            st = "PARTIAL" if explicit_status in ("COMPLETED_WITH_ERRORS", "NO_ENRICHMENT") else explicit_status
         elif idx == current_idx and status_val == "RUNNING":
             st = "RUNNING"
         elif idx == current_idx and status_val == "PAUSED":
@@ -204,9 +211,15 @@ def _normalize_saga_status_for_ui(status_payload: Dict[str, Any]) -> Dict[str, A
             "duration_seconds": max(float(stage_dur), 0.0),
             "records_in": p_metric,
             "records_out": p_metric,
+            "reason": stage_res.get("reason"),
         }
 
-    progress_pct = 100 if status_val == "COMPLETED" else meta["progress_pct"]
+    scoped = status_payload.get("pipeline_scope") == "STAGES_1_3"
+    scope_keys = {"REGISTRY_INGESTION", "GEOSPATIAL_STANDARDIZATION", "WEBSITE_INTELLIGENCE", "IDENTITY_RESOLUTION"}
+    relevant = [v for key, v in stages_dict.items() if not scoped or key in scope_keys]
+    terminal = {"COMPLETED", "SKIPPED", "FAILED", "PARTIAL", "BLOCKED"}
+    progress_pct = round(100 * sum(v["status"] in terminal for v in relevant) / max(1, len(relevant)))
+
 
     return {
         **status_payload,
@@ -219,7 +232,7 @@ def _normalize_saga_status_for_ui(status_payload: Dict[str, Any]) -> Dict[str, A
         "progress_pct": progress_pct,
         "records_processed": records_processed,
         "records_waiting": 0,
-        "failures_count": 1 if status_val == "FAILED" else 0,
+        "failures_count": sum(v["status"] in ("FAILED", "BLOCKED") for v in relevant),
         "retries_count": 0,
         "stages": stages_dict,
         "log": logs[-1] if logs else None,
@@ -554,13 +567,14 @@ async def _run_direct_saga(wf_id: str, config: Dict[str, Any]) -> None:
 
 class StartSagaRequest(BaseModel):
     workflow_id: Optional[str] = None
-    data_count: int = Field(1000, description="Presets: 20, 50, 100, 500, 1000, 5000, 10000, 50000, 100000")
+    data_count: int = Field(1000, ge=1, le=100000, description="Presets: 20, 50, 100, 500, 1000, 5000, 10000, 50000, 100000")
     countries: List[str] = Field(default_factory=lambda: ["US"], description="US, Mexico, Canada, Global")
     sources: Union[List[str], Dict[str, bool]] = Field(
         default_factory=lambda: ["registry_sources", "google_maps", "openstreetmap"],
         description="List of active sources or dict mapping source names to boolean flags",
     )
-    execution_mode: str = Field("INCREMENTAL", description="'INCREMENTAL' or 'FULL_REFRESH'")
+    pipeline_scope: Literal["FULL", "STAGES_1_3"] = "FULL"
+    execution_mode: Literal["INCREMENTAL", "FULL_REFRESH"] = Field("INCREMENTAL", description="'INCREMENTAL' or 'FULL_REFRESH'")
     config: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -595,13 +609,60 @@ async def start_master_saga(
     current_user: UserPrincipal = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Start an end-to-end 7-Agent Master Orchestration Saga."""
-    wf_id = payload.workflow_id or f"master-saga-{int(time.time())}"
+    wf_id = payload.workflow_id or f"master-saga-{uuid4().hex}"
     # Normalize sources to a clean List[str]
     active_sources = payload.sources
-    if isinstance(active_sources, dict):
+    if isinstance(active_sources, dict) and payload.pipeline_scope != "STAGES_1_3":
         active_sources = [k for k, v in active_sources.items() if v]
 
     merged_config = dict(payload.config)
+    if payload.pipeline_scope == "STAGES_1_3":
+        # Scoped execution is deliberately a bounded qualification path. Do not
+        # accept nested overrides that could redirect writes or escape the manifest.
+        if payload.config or payload.execution_mode != "INCREMENTAL":
+            raise HTTPException(422, "Scoped qualification accepts source, country and count parameters only, in incremental mode")
+        if not payload.countries or any(c.upper() not in ("US", "USA", "UNITED STATES", "MX", "MEXICO") for c in payload.countries):
+            raise HTTPException(422, "Scoped qualification supports US and Mexico only")
+        selected = [k for k, v in active_sources.items() if v] if isinstance(active_sources, dict) else active_sources
+        supported = {"registry_sources", "cms_npi", "sec_edgar", "fdic", "usaspending", "propublica", "sam_gov", "google_maps", "openstreetmap"}
+        if not selected or not set(selected) <= supported:
+            raise HTTPException(422, "Select supported Stage 1 sources")
+        registry_selected = bool(set(selected) - {"google_maps", "openstreetmap"})
+        if registry_selected and not any(c.upper() in ("US", "USA", "UNITED STATES") for c in payload.countries):
+            raise HTTPException(422, "Registry connectors in this scoped mode are US-only; select US or geospatial sources")
+        try:
+            from packages.infrastructure.config_manager import config_manager
+            from packages.database.transactions import transaction
+            from packages.infrastructure.db_connector import get_connection, release_connection
+            policy = config_manager.get_scoped_pipeline_config()
+            if not (1 <= policy["identity_max_records"] <= 100000 and policy["identity_max_pairs"] > 0
+                    and 0 < policy["identity_threshold"] <= 1 and 128 <= policy["identity_memory_limit_mb"] <= 16384
+                    and 1 <= policy["identity_threads"] <= 16 and 1 <= policy["website_candidate_limit"] <= 10000
+                    and 1 <= policy["discovery_max_queries"] <= 15 and 1 <= policy["discovery_hits_per_query"] <= 20):
+                raise ValueError("Invalid scoped pipeline configuration")
+            def check_scope_contract():
+                with transaction(get_connection, release_connection, read_only=True) as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("""SELECT to_regclass('staging_dataextraction.pipeline_run_items'),
+                            to_regclass('staging_dataextraction.pipeline_identity_runs'),
+                            to_regclass('staging_dataextraction.pipeline_identity_candidates'),
+                            to_regclass('staging_dataextraction.pipeline_discovery_queries'),
+                            to_regclass('staging_dataextraction.pipeline_gmaps_tile_checkpoints')""")
+                        return all(cur.fetchone())
+            if not await asyncio.to_thread(check_scope_contract):
+                raise HTTPException(503, "Scoped pipeline requires database migration 042")
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Scoped qualification database/configuration preflight failed")
+            raise HTTPException(503, "Scoped pipeline database or configuration unavailable")
+        if payload.data_count > policy["identity_max_records"]:
+            raise HTTPException(422, "Requested count exceeds configured scoped identity limit")
+        merged_config["identity_scope_limit"] = policy["identity_max_records"]
+        merged_config["agent_8"] = {"candidate_limit": min(policy["website_candidate_limit"], payload.data_count),
+                                    "discovery_max_queries": policy["discovery_max_queries"],
+                                    "discovery_hits_per_query": policy["discovery_hits_per_query"]}
+    merged_config["pipeline_scope"] = payload.pipeline_scope
     merged_config.setdefault("data_count", payload.data_count)
     merged_config.setdefault("countries", payload.countries)
     merged_config.setdefault("sources", active_sources)
@@ -639,7 +700,7 @@ async def start_master_saga(
             "workflow_id": handle.id,
             "run_id": handle.result_run_id,
             "engine": "TEMPORAL_DURABLE",
-            "message": "Master 7-Agent saga execution initiated via Temporal",
+            "message": "Scoped Stage 1–3 qualification accepted" if payload.pipeline_scope == "STAGES_1_3" else "Master 7-Agent saga execution initiated via Temporal",
             "config": merged_config,
         }
     except Exception as exc:
@@ -652,7 +713,6 @@ async def start_master_saga(
                 "message": "Temporal durable cluster is offline or unreachable on port 7233. Workflow start rejected to prevent unverified mock simulation.",
                 "hint": "Start the Temporal cluster via 'temporal server start-dev' or 'docker compose -f infra/docker-compose.temporal.yml up -d' and verify worker daemons are polling queues.",
                 "target_host": os.getenv("TEMPORAL_HOST", "localhost:7233"),
-                "exception": str(exc),
             },
         )
 
@@ -1049,7 +1109,7 @@ async def stream_saga_status(
                     yield f"event: telemetry\ndata: {status_str}\n\n"
 
                 state_val = str(normalized.get("status", "")).upper()
-                if state_val in ("COMPLETED", "FAILED", "CANCELLED"):
+                if state_val in ("COMPLETED", "FAILED", "CANCELLED", "PARTIAL", "BLOCKED", "TERMINATED"):
                     yield f"event: done\ndata: {json.dumps({'workflow_id': workflow_id, 'final_status': state_val})}\n\n"
                     break
             else:

@@ -163,6 +163,9 @@ export function PipelineDAGView({
             FAILED
           </Badge>
         );
+      case "PARTIAL":
+      case "BLOCKED":
+        return <Badge variant="outline" className="border-amber-500/40 text-amber-600 text-[10px] py-0 font-mono">{status}</Badge>;
       case "SKIPPED":
         return (
           <Badge variant="outline" className="border-border text-muted-foreground text-[10px] py-0 font-mono">

@@ -26,6 +26,8 @@ import re
 import sys
 import time
 import logging
+import threading
+import random
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional, Generator, Tuple, Any, Dict, List
@@ -38,7 +40,7 @@ def _assert_safe_identifier(identifier: str) -> str:
     return identifier.strip()
 
 
-from dotenv import load_dotenv
+from packages.core.exceptions import DatabaseUnavailableError
 
 try:
     from packages.infrastructure.structured_logger import get_structured_logger
@@ -72,6 +74,7 @@ DB_POOL_MAX = _db_conf["pool_max"]
 
 # Global Threaded Connection Pool
 _PG_POOL: Optional[object] = None
+_POOL_LOCK = threading.RLock()
 
 
 def _init_pool():
@@ -82,96 +85,63 @@ def _init_pool():
       - Production: configurable via POSTGRES_POOL_CONNECT_TIMEOUT (default 5s)
     """
     global _PG_POOL
-    if _PG_POOL is None and DATABASE_TYPE == "postgresql":
+    with _POOL_LOCK:
+        if _PG_POOL is not None and not getattr(_PG_POOL, "closed", False):
+            return
+        if DATABASE_TYPE != "postgresql":
+            raise DatabaseUnavailableError("Unsupported database type")
+        import psycopg2.pool
+
+        policy = config_manager.get_pool_policy()
+        development = config_manager.environment in ("development", "dev", "test", "testing")
         try:
-            import psycopg2.pool
-            import os
-            is_dev = os.getenv("ENVIRONMENT", "development").lower() in ("development", "dev", "test")
-            connect_timeout = int(os.getenv("POSTGRES_POOL_CONNECT_TIMEOUT", "2" if is_dev else "5"))
-            # Use 2 minconn in dev (fast startup); higher in production via env var
-            pool_min = DB_POOL_MIN if not is_dev else min(DB_POOL_MIN, 2)
             _PG_POOL = psycopg2.pool.ThreadedConnectionPool(
-                minconn=pool_min,
+                minconn=min(DB_POOL_MIN, 2) if development else DB_POOL_MIN,
                 maxconn=DB_POOL_MAX,
-                host=DB_HOST,
-                port=DB_PORT,
-                dbname=DB_NAME,
-                user=DB_USER,
-                password=DB_PASS,
-                connect_timeout=connect_timeout,
+                host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
+                connect_timeout=policy.connect_timeout,
                 options="-c search_path=staging_dataextraction,master_dataextraction,identity_resolution,raw_dataextraction,search_dataextraction,public",
             )
-            logger.info(
-                "Initialised PostgreSQL connection pool (min=%d max=%d timeout=%ds) → %s:%d/%s",
-                pool_min, DB_POOL_MAX, connect_timeout, DB_HOST, DB_PORT, DB_NAME,
-            )
-        except Exception as e:
-            logger.error("Failed to initialise PostgreSQL connection pool: %s", e)
-            raise RuntimeError(f"PostgreSQL connection pool initialisation failed: {e}") from e
+        except psycopg2.Error as exc:
+            raise DatabaseUnavailableError("PostgreSQL pool initialization failed") from exc
 
 
 def get_connection(row_factory: bool = False):
-    """
-    Acquires a database connection from the pool.
-    Caller MUST return connection using release_connection(conn) or use context managers.
-    """
-    if DATABASE_TYPE == "postgresql":
-        if _PG_POOL is None:
-            _init_pool()
-        # Enterprise resilient retry loop to wait for in-flight pooled connection release
-        max_retries = int(os.getenv("POSTGRES_POOL_ACQUIRE_RETRIES", "15"))
-        retry_delay = float(os.getenv("POSTGRES_POOL_ACQUIRE_RETRY_DELAY", "0.2"))
-        max_delay = float(os.getenv("POSTGRES_POOL_MAX_RETRY_DELAY", "1.0"))
-        last_err = None
-        for attempt in range(max_retries):
-            try:
-                conn = _PG_POOL.getconn()
-                if getattr(conn, "closed", 0) != 0:
-                    _PG_POOL.putconn(conn, close=True)
-                    conn = _PG_POOL.getconn()
-                # Test-on-borrow fast ping to ensure connection is live
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute("SELECT 1")
-                    conn.commit()
-                except Exception:
-                    try:
-                        _PG_POOL.putconn(conn, close=True)
-                    except Exception:
-                        pass
-                    conn = _PG_POOL.getconn()
-                if getattr(conn, "autocommit", None) is not False:
-                    conn.autocommit = False
-                return conn
-            except Exception as e:
-                last_err = e
-                # Suppress noisy warnings on initial retries during brief concurrent spikes
-                if attempt >= 5:
-                    logger.warning(
-                        "Attempt %d/%d: Connection pool busy (%s), retrying in %.2fs...",
-                        attempt + 1, max_retries, e, retry_delay
-                    )
-                else:
-                    logger.debug(
-                        "Attempt %d/%d: Connection pool busy, retrying in %.2fs...",
-                        attempt + 1, max_retries, retry_delay
-                    )
-                time.sleep(retry_delay)
-                retry_delay = min(max_delay, retry_delay * 1.3)
+    """Acquire and verify a pooled connection; discard every unhealthy borrow."""
+    import psycopg2
+    from psycopg2.pool import PoolError
 
-        logger.error(
-            "Database connection pool saturated after %d retries: %s. Shedding load.",
-            max_retries, last_err
-        )
-        raise RuntimeError(
-            f"Database connection pool saturated (max {DB_POOL_MAX} connections). "
-            "Request shed to prevent cluster-wide PostgreSQL cascading exhaustion."
-        ) from last_err
-    else:
-        raise RuntimeError(
-            f"Unsupported DATABASE_TYPE='{DATABASE_TYPE}'. "
-            "Enterprise architecture strictly enforces PostgreSQL. SQLite fallback is disabled."
-        )
+    if DATABASE_TYPE != "postgresql":
+        raise DatabaseUnavailableError("Only PostgreSQL is supported")
+    policy = config_manager.get_pool_policy()
+    _init_pool()
+    pool = _PG_POOL
+    delay = policy.initial_delay
+    last_error = None
+    for attempt in range(policy.acquire_attempts):
+        conn = None
+        try:
+            conn = pool.getconn()
+            if conn.closed:
+                raise psycopg2.InterfaceError("Closed connection")
+            # Clear any uncommitted session state before lending the connection.
+            conn.rollback()
+            conn.autocommit = False
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            conn.rollback()
+            return conn
+        except (psycopg2.Error, PoolError) as exc:
+            last_error = exc
+            if conn is not None:
+                try:
+                    pool.putconn(conn, close=True)
+                except (psycopg2.Error, PoolError):
+                    conn.close()
+            if attempt + 1 < policy.acquire_attempts:
+                time.sleep(min(policy.max_delay, delay * random.uniform(1, 1.2)))
+                delay = min(policy.max_delay, delay * 1.5)
+    raise DatabaseUnavailableError("PostgreSQL connection acquisition failed") from last_error
 
 
 get_db_connection = get_connection
@@ -225,16 +195,13 @@ def release_connection(conn) -> None:
 
 
 def close_pool() -> None:
-    """Cleanly closes all pooled database connections upon process termination."""
     global _PG_POOL
-    if _PG_POOL is not None:
-        try:
-            _PG_POOL.closeall()
-            logger.info("Closed PostgreSQL connection pool.")
-        except Exception as e:
-            logger.warning("Error closing connection pool: %s", e)
-        finally:
-            _PG_POOL = None
+    with _POOL_LOCK:
+        if _PG_POOL is not None:
+            try:
+                _PG_POOL.closeall()
+            finally:
+                _PG_POOL = None
 
 
 def get_db_pool_status() -> Dict[str, Any]:
@@ -248,6 +215,34 @@ def get_db_pool_status() -> Dict[str, Any]:
             "closed": getattr(_PG_POOL, "closed", False),
         }
     return {"initialized": False, "status": "uninitialized"}
+
+
+def check_database_ready() -> bool:
+    """Probe an existing pool without creating a second pool or retrying a request."""
+    pool = _PG_POOL
+    if pool is None or getattr(pool, "closed", False):
+        return False
+    conn = None
+    healthy = False
+    try:
+        conn = pool.getconn()
+        with conn.cursor() as cur:
+            cur.execute("SELECT set_config('statement_timeout', %s, true)", ("1000",))
+            cur.execute("SELECT 1")
+            healthy = cur.fetchone()[0] == 1
+        return healthy
+    except Exception:
+        logger.warning("Database readiness probe failed")
+        return False
+    finally:
+        if conn is not None:
+            if healthy:
+                release_connection(conn)
+            else:
+                try:
+                    pool.putconn(conn, close=True)
+                except Exception:
+                    conn.close()
 
 
 # Standard aliases
@@ -269,7 +264,7 @@ def get_db_connection() -> Generator[object, None, None]:
     except Exception as e:
         if hasattr(conn, "rollback") and not conn.closed:
             conn.rollback()
-        raise e
+        raise
     finally:
         release_connection(conn)
 
@@ -293,7 +288,7 @@ def get_db_cursor(dict_cursor: bool = False) -> Generator[Tuple[Any, Any], None,
     except Exception as e:
         if hasattr(conn, "rollback") and not conn.closed:
             conn.rollback()
-        raise e
+        raise
     finally:
         if cur is not None and not cur.closed:
             cur.close()

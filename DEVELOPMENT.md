@@ -168,3 +168,26 @@ Test-NetConnection 127.0.0.1 -Port 5432
 ```
 
 Shutdown: Stop `start.ps1` / `manage.ps1` child processes (Ctrl+C or `Stop-Process`) and terminate `temporal.exe`. Both `start.ps1` and `manage.ps1` pass PowerShell AST syntax checks (0 parse errors).
+
+## Controlled refactor local setup and qualification
+
+- Use Python 3.12 and install the resolved root `requirements.txt` lock.
+  Its editable direct dependency input is `requirements.in`. Regenerate with
+  `uv pip compile requirements.in -o requirements.txt` and validate clean installs.
+- Do not substitute laptop `.env` secrets or credentials into tracked files.
+  The example uses a configurable Docker host API port `DEX_API_HOST_PORT=18000`;
+  internal FastAPI port remains `8000`. If you select a different host port,
+  update both portals' `NEXT_PUBLIC_API_URL` and rebuild. Copy each portal's
+  `.env.example` to `.env.local` and set the real endpoint.
+- New migration files 040/041 are **not applied** by this refactoring.
+  Reconcile the local migration 039 first, verify existing ledger checksums,
+  take a restore-tested backup, and qualify on an isolated copied database.
+- The opt-in `tests/integration/test_controlled_refactor_postgres.py` test requires
+  an explicit `DEX_REFACTOR_TEST_DSN` for a pre-provisioned disposable database
+  whose name starts with `dex_refactor_test_`. Do not point it at the primary DB.
+  It leaves test fixtures isolated for inspection and checks concurrent claims,
+  stale-token fencing, and published tenant search.
+- Use `node --experimental-strip-types --test packages/shared-ui/tests/api.test.mjs`
+  for the frontend API security regression test.
+- Do not deploy workflow changes until worker registration, recorded-history
+  replay, claim-state migrations, and live Temporal acceptance pass.

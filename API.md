@@ -162,3 +162,41 @@ The selectively imported colleague implementation is exposed under `/api/v1/goog
 | GET | `/businesses/{business_id}` | Read a discovered business profile |
 
 `POST /runs` defaults to `mode: "fixture"`. It requires `max_businesses`, explicit country/state selections, and category IDs. Configured state, category, and business ceilings are enforced. Live `search_rpc` submission also requires `GOOGLE_MAPS_COLLECTION_MODE=search_rpc`, `GOOGLE_MAPS_LIVE_APPROVED=true`, and a separately approved source policy with `allow_live_collection=true`; none is provided by the migration. Source-use approval is required before setting those values. The branch's default taxonomy CSV was not present in the source snapshot, so use `/taxonomy/upload` for a custom CSV or ZIP.
+
+## Controlled refactoring increment — published search and readiness
+
+These existing routes use the bounded PostgreSQL projection repository:
+
+- `GET /api/search/organizations`: authenticated workspace, parameterized filters, bounded pagination and PostgreSQL full-text/trigram matching. The `total` field remains the page result count, not a count of all matches.
+- `GET /api/search/autocomplete`: prefix aliases remain supported; literal wildcard characters are escaped.
+- `GET /api/search/health`: checks the required projection columns and counts only the caller's published entities.
+- `GET /api/health`, `GET /readyz`: perform a real PostgreSQL readiness probe and return HTTP 503 if unavailable. Liveness is independent.
+
+Search returns HTTP 503 with a stable non-sensitive error when the projection or
+database is unavailable, rather than reporting zero matches on an execution error.
+It excludes rows without a canonical entity ID or a matching published version
+in `master_dataextraction.publication_versions`, and never falls back to the
+unscoped `companies` view. Missing B2B intelligence is returned as null rather
+than invented scores. Migration 040, a verified publication/version backfill,
+and tenant/role qualification are prerequisites before production activation.
+The API engine identifier is `postgresql_fts_pg_trgm`.
+
+The two portals use the shared API transport and load identity from
+`GET /api/auth/me`. Configure `NEXT_PUBLIC_API_URL` at build time; the default
+is same-origin `/api` for a properly configured reverse proxy, not a different
+local service on port 8000. Portal builds do not prove that the backend is
+reachable. The existing SSE token-in-query protocol and stateless logout
+remain compatibility constraints requiring a separate security migration.
+
+## Scoped Stage 1–3 qualification
+
+`POST /api/orchestration/start` accepts the optional `pipeline_scope` value
+`STAGES_1_3`. The existing default remains `FULL`. Scoped qualification
+requires incremental mode, supported US/Mexico source selections, the
+configured record limit, and migration 042. It rejects nested configuration
+overrides and does not invoke Stage 4–7 publication. The registry connectors
+wired to this mode are US-only; Mexico currently uses the geospatial channels.
+A `PARTIAL` or `BLOCKED` result is not a successful canonical promotion.
+The status endpoint and Admin Portal distinguish accepted, running, partial,
+blocked, failed and completed stages. See
+`docs/refactoring/CONTROLLED_REFACTOR_INCREMENT_2.md` for limits and rollout gates.

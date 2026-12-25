@@ -62,6 +62,7 @@ def resolve_geospatial_sources(
     raw_sources: Any,
     all_supported: Sequence[str] = SUPPORTED_GEOSPATIAL_SOURCES,
     configured_defaults: Optional[Sequence[str]] = None,
+    *, strict: bool = True,
 ) -> List[str]:
     """
     Resolves UI/API source selections or aliases into canonical Agent 2 channels.
@@ -69,8 +70,8 @@ def resolve_geospatial_sources(
     When raw_sources is None, uses configured_defaults or all_supported.
     When an explicit list excluding any geospatial source is given, returns [].
     """
-    defaults = [s for s in (configured_defaults or all_supported) if s in all_supported]
-    if not defaults:
+    defaults = [s for s in (configured_defaults if strict and configured_defaults is not None else configured_defaults or all_supported) if s in all_supported]
+    if not defaults and not strict:
         defaults = list(all_supported)
 
     if raw_sources is None:
@@ -85,18 +86,20 @@ def resolve_geospatial_sources(
     else:
         return list(defaults)
 
+    excluded = {GEOSPATIAL_SOURCE_ALIASES.get(str(k).lower().replace("-", "_").replace(" ", "_"))
+                for k, enabled in raw_sources.items() if not enabled} if strict and isinstance(raw_sources, dict) else set()
     resolved: List[str] = []
     seen = set()
     for item in selected:
         key = item.lower().replace("-", "_").replace(" ", "_")
         if key in GEOSPATIAL_GROUP_ALIASES:
             for src in defaults:
-                if src not in seen:
+                if src not in seen and src not in excluded:
                     seen.add(src)
                     resolved.append(src)
             continue
         mapped = GEOSPATIAL_SOURCE_ALIASES.get(key)
-        if mapped and mapped in all_supported and mapped not in seen:
+        if mapped and mapped in all_supported and mapped not in seen and mapped not in excluded:
             seen.add(mapped)
             resolved.append(mapped)
 
@@ -131,7 +134,7 @@ def _resolve_regions_and_states(
                 for r in mx_defaults:
                     if r not in raw_regions:
                         raw_regions.append(r)
-        if not raw_regions:
+        if not raw_regions and not config.get("scope_id"):
             raw_regions = list(us_defaults)
 
     active_regions = [r for r in raw_regions if str(r).upper() not in cancelled_regions]
@@ -246,6 +249,7 @@ class Agent2GeospatialWorkflow:
             config.get("sources"),
             all_supported=SUPPORTED_GEOSPATIAL_SOURCES,
             configured_defaults=configured_sources,
+            strict=bool(config.get("scope_id")),
         )
 
         active_regions, active_states = _resolve_regions_and_states(
@@ -295,6 +299,9 @@ class Agent2GeospatialWorkflow:
             tile_config.setdefault("dry_run", bool(config["dry_run"]))
 
         osm_config = dict(config.get("osm_config") or {})
+        if config.get("scope_id"):
+            tile_config["scope_id"] = config["scope_id"]
+            osm_config["scope_id"] = config["scope_id"]
         osm_config.setdefault("limit", per_task_limit)
         if "target_fields" not in osm_config and "fields" not in osm_config and geo_defaults.get("osm_fields"):
             osm_config["target_fields"] = geo_defaults["osm_fields"]
@@ -319,7 +326,7 @@ class Agent2GeospatialWorkflow:
                 gmaps_tasks.append(
                     workflow.execute_activity(
                         run_gmaps_collection_activity,
-                        args=[reg, category, tile_config],
+                        args=[reg, category, {**tile_config, "run_id": f"{config['scope_id']}-gmaps-{len(gmaps_tasks)}"}] if config.get("scope_id") else [reg, category, tile_config],
                         task_queue=TASK_QUEUE,
                         start_to_close_timeout=timedelta(hours=2),
                         heartbeat_timeout=timedelta(minutes=5),
@@ -362,7 +369,7 @@ class Agent2GeospatialWorkflow:
 
         # ── Step 2: Google Maps Services Extraction (Reviews Module Removed) ─
         await workflow.wait_condition(lambda: not self._paused)
-        if run_gmaps and not config.get("skip_reviews_extraction", True):
+        if run_gmaps and not config.get("scope_id") and not config.get("skip_reviews_extraction", True):
             reviews_limit = int(config.get("reviews_place_limit") or 50)
             max_rev = config.get("max_reviews_per_place")
             try:
@@ -378,7 +385,7 @@ class Agent2GeospatialWorkflow:
             except Exception as exc:
                 self._results["reviews"] = {"status": "FAILED", "error": str(exc), "reviews_saved": 0}
 
-        if run_gmaps and not config.get("skip_services_extraction", False):
+        if run_gmaps and not config.get("scope_id") and not config.get("skip_services_extraction", False):
             services_limit = int(config.get("services_place_limit") or 100)
             try:
                 svc_res = await workflow.execute_activity(
@@ -394,7 +401,7 @@ class Agent2GeospatialWorkflow:
                 self._results["services"] = {"status": "FAILED", "error": str(exc), "services_saved": 0}
 
         # ── Step 2b: Domain Verification & Website Contact Crawl (Optional/Explicit) ────
-        if not config.get("skip_website_enrichment", False):
+        if not config.get("scope_id") and not config.get("skip_website_enrichment", False):
             verify_limit = int(
                 config.get("website_verification_limit")
                 or geo_defaults.get("website_verification_limit", 50)
@@ -449,20 +456,23 @@ class Agent2GeospatialWorkflow:
             config.get("geo_batch_limit")
             or geo_defaults.get("geo_validation_limit", 10000)
         )
-        try:
-            geo_res = await workflow.execute_activity(
-                validate_geo_activity,
-                args=[geo_validation_table, geo_batch_limit, ["GOOGLE_MAPS", "OPENSTREETMAP"]],
-                task_queue=TASK_QUEUE,
-                start_to_close_timeout=timedelta(hours=1),
-                retry_policy=GEOSPATIAL_RETRY_POLICY,
-            )
-            if isinstance(geo_res, dict) and str(geo_res.get("status", "")).upper() == "FAILED":
-                self._results["geo_validation"] = geo_res
-            else:
-                self._results["geo_validation"] = {"status": "SUCCESS", **(geo_res if isinstance(geo_res, dict) else {})}
-        except Exception as exc:
-            self._results["geo_validation"] = {"status": "FAILED", "error": str(exc)}
+        if config.get("scope_id"):
+            self._results["geo_validation"] = {"status": "SKIPPED", "reason": "Scoped geo validation not yet enabled"}
+        else:
+            try:
+                geo_res = await workflow.execute_activity(
+                    validate_geo_activity,
+                    args=[geo_validation_table, geo_batch_limit, ["GOOGLE_MAPS", "OPENSTREETMAP"]],
+                    task_queue=TASK_QUEUE,
+                    start_to_close_timeout=timedelta(hours=1),
+                    retry_policy=GEOSPATIAL_RETRY_POLICY,
+                )
+                if isinstance(geo_res, dict) and str(geo_res.get("status", "")).upper() == "FAILED":
+                    self._results["geo_validation"] = geo_res
+                else:
+                    self._results["geo_validation"] = {"status": "SUCCESS", **(geo_res if isinstance(geo_res, dict) else {})}
+            except Exception as exc:
+                self._results["geo_validation"] = {"status": "FAILED", "error": str(exc)}
 
         # ── Compute Telemetry Metrics ─────────────────────────────────────────
         gmaps_inserted = sum(
@@ -541,7 +551,11 @@ class Agent2GeospatialWorkflow:
 
         if executed_collection and len(failed_collection) == len(executed_collection) and total_inserted == 0:
             self._status = "FAILED"
-        elif failed_collection or geo_failed or reviews_failed or services_failed:
+        elif not executed_collection:
+            self._status = "SKIPPED"
+        elif failed_collection or geo_failed or reviews_failed or services_failed or any(
+            str(r.get("status", "")).upper() not in ("SUCCESS", "COMPLETED") for r in executed_collection
+        ):
             self._status = "COMPLETED_WITH_ERRORS"
         else:
             self._status = "COMPLETED"

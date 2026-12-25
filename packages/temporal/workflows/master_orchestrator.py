@@ -98,14 +98,16 @@ class MasterOrchestrator:
             "executives_identified": 0,
             "emails_verified": 0,
             "search_documents_projected": 0,
-            "quality_score": 85,
+            "quality_score": None,
             "records_ingested": 0,
             "records_deduped": 0,
             "records_enriched": 0,
-            "confidence_avg": 0.85,
+            "confidence_avg": None,
             "opensearch_synced": 0,
         }
         self._logs: List[Dict[str, Any]] = []
+        self._scope_id: Optional[str] = None
+        self._pipeline_scope = "FULL"
 
     def _safe_now(self) -> datetime:
         try:
@@ -164,6 +166,8 @@ class MasterOrchestrator:
 
         return {
             "workflow_id": wf_id,
+            "scope_id": self._scope_id,
+            "pipeline_scope": self._pipeline_scope,
             "status": self._status,
             "phase": self._phase,
             "paused": self._paused,
@@ -181,6 +185,10 @@ class MasterOrchestrator:
     async def run(self, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         config = config or {}
         wf_id = workflow.info().workflow_id
+        scoped = config.get("pipeline_scope") == "STAGES_1_3"
+        scope_id = workflow.info().run_id if scoped else None
+        self._scope_id = scope_id
+        self._pipeline_scope = "STAGES_1_3" if scoped else "FULL"
         workflow.logger.info("MasterOrchestrator started: workflow_id=%s", wf_id)
         self._append_log("SAGA MONITOR", f"Initializing Master 7-Agent Saga: {wf_id}", "info")
 
@@ -193,6 +201,10 @@ class MasterOrchestrator:
             phase_start = self._safe_now()
             try:
                 a1_cfg = dict(config.get("agent_1") or config.get("federal") or {})
+                if scoped:
+                    a1_cfg["scope_id"] = scope_id
+                else:
+                    a1_cfg.pop("scope_id", None)
                 if "sources" in config and "sources" not in a1_cfg:
                     a1_cfg["sources"] = config["sources"]
                 if "data_count" in config and "data_count" not in a1_cfg:
@@ -218,7 +230,8 @@ class MasterOrchestrator:
                 phase_dur = round(max((self._safe_now() - phase_start).total_seconds(), 0.0), 2)
                 normalized_status = (
                     "FAILED" if a1_status in ("FAILED", "ERROR")
-                    else ("SKIPPED" if a1_status == "SKIPPED" else "COMPLETED")
+                    else "SKIPPED" if a1_status == "SKIPPED"
+                    else "COMPLETED" if a1_status in ("COMPLETED", "SUCCESS") else "PARTIAL"
                 )
                 res_payload = {
                     **a1_result,
@@ -268,6 +281,10 @@ class MasterOrchestrator:
                     if key in config and key not in a2_cfg:
                         a2_cfg[key] = config[key]
                 a2_cfg.setdefault("skip_website_enrichment", True)
+                if scoped:
+                    a2_cfg["scope_id"] = scope_id
+                else:
+                    a2_cfg.pop("scope_id", None)
                 a2_result = await workflow.execute_child_workflow(
                     Agent2GeospatialWorkflow.run,
                     args=[a2_cfg],
@@ -284,7 +301,8 @@ class MasterOrchestrator:
                 phase_dur = round(max((self._safe_now() - phase_start).total_seconds(), 0.0), 2)
                 normalized_status = (
                     "FAILED" if a2_status in ("FAILED", "ERROR")
-                    else ("SKIPPED" if a2_status == "SKIPPED" else "COMPLETED")
+                    else "SKIPPED" if a2_status == "SKIPPED"
+                    else "COMPLETED" if a2_status in ("COMPLETED", "SUCCESS") else "PARTIAL"
                 )
                 res_payload = {
                     **a2_result,
@@ -336,6 +354,10 @@ class MasterOrchestrator:
             phase_start = self._safe_now()
             try:
                 a8_cfg = dict(config.get("agent_8") or config.get("website_intelligence") or {})
+                if scoped:
+                    a8_cfg["scope_id"] = scope_id
+                else:
+                    a8_cfg.pop("scope_id", None)
                 if "data_count" in config and "data_count" not in a8_cfg:
                     a8_cfg["data_count"] = config["data_count"]
                 a8_result = await workflow.execute_child_workflow(
@@ -349,7 +371,9 @@ class MasterOrchestrator:
                 phase_dur = round(max((self._safe_now() - phase_start).total_seconds(), 0.0), 2)
                 normalized_status = (
                     "FAILED" if a8_status in ("FAILED", "ERROR")
-                    else ("SKIPPED" if a8_status == "SKIPPED" else "COMPLETED")
+                    else a8_status if a8_status in ("SKIPPED", "PARTIAL", "NO_ENRICHMENT", "COMPLETED")
+                    else "COMPLETED" if a8_status == "SUCCESS"
+                    else "PARTIAL"
                 )
                 res_payload = {
                     **a8_result,
@@ -371,8 +395,8 @@ class MasterOrchestrator:
 
                 if normalized_status == "FAILED":
                     self._append_log("AGENT 8: WEBSITE", f"Phase 2.5 FAILED in {phase_dur}s.", "error")
-                elif normalized_status == "SKIPPED":
-                    self._append_log("AGENT 8: WEBSITE", "Phase 2.5 SKIPPED (no active candidate websites).", "warning")
+                elif normalized_status in ("SKIPPED", "PARTIAL", "NO_ENRICHMENT"):
+                    self._append_log("AGENT 8: WEBSITE", f"Phase 2.5 {normalized_status}; enrichment not fully completed.", "warning")
                 else:
                     self._append_log(
                         "AGENT 8: WEBSITE",
@@ -395,6 +419,11 @@ class MasterOrchestrator:
         if not self._cancelled and "IDENTITY" not in self._cancelled_phases and "IDENTITY_RESOLUTION" not in self._cancelled_phases:
             try:
                 a3_cfg = dict(config.get("agent_3") or config.get("identity") or {})
+                if scoped:
+                    a3_cfg["scope_id"] = scope_id
+                    a3_cfg["batch_size"] = config["identity_scope_limit"]
+                else:
+                    a3_cfg.pop("scope_id", None)
                 if "data_count" in config and "data_count" not in a3_cfg:
                     a3_cfg["data_count"] = config["data_count"]
                 a3_result = await workflow.execute_child_workflow(
@@ -421,6 +450,26 @@ class MasterOrchestrator:
                     self._phase_results[k] = err_res
                 workflow.logger.error("Phase 3 (Agent 3 Identity) FAILED: %s", exc)
                 self._append_log("AGENT 3: IDENTITY", f"Phase 3 error: {exc}", "error")
+
+        # Explicit bounded qualification scope: do not launch publication or unrelated
+        # global enrichment activities while scoped canonical promotion is unqualified.
+        if scoped:
+            identity_status = self._phase_results.get("IDENTITY_RESOLUTION", {}).get("status", "BLOCKED")
+            self._status = "CANCELLED" if self._cancelled else (
+                identity_status if identity_status in ("FAILED", "BLOCKED") else "PARTIAL"
+            )
+            self._phase = self._status
+            return {"status": self._status, "scope_id": scope_id,
+                    "pipeline_scope": "STAGES_1_3", "phases_run": list(self._phase_results),
+                    "results": self._phase_results, "metrics": self._metrics}
+
+        identity_status = self._phase_results.get("IDENTITY_RESOLUTION", {}).get("status", "BLOCKED")
+        if identity_status in ("FAILED", "PARTIAL", "BLOCKED") and workflow.patched("master-required-identity-gate-v1"):
+            self._status = "CANCELLED" if self._cancelled else "PARTIAL"
+            self._phase = self._status
+            self._append_log("SAGA MONITOR", "Downstream publication blocked by incomplete identity resolution.", "warning")
+            return {"status": self._status, "reason": "Required identity phase incomplete",
+                    "phases_run": list(self._phase_results), "results": self._phase_results, "metrics": self._metrics}
 
         # ── Phase 3.5: Post-Dedup Email Discovery & Verification (Agent 7) ────
         self._phase = "EMAIL_ENRICHMENT"
@@ -518,8 +567,8 @@ class MasterOrchestrator:
                     task_queue=QUEUE_GOVERNANCE,
                     execution_timeout=timedelta(hours=4),
                 )
-                quality_score = a5_result.get("quality_score", 94)
-                conf_avg = a5_result.get("confidence_avg", 0.94)
+                quality_score = a5_result.get("quality_score")
+                conf_avg = a5_result.get("confidence_avg")
                 appr_count = a5_result.get("approved_count", 0)
                 res_payload = {
                     "status": "COMPLETED",
@@ -574,8 +623,15 @@ class MasterOrchestrator:
                 self._append_log("AGENT 6: SEARCH", f"Phase 6 error: {exc}", "error")
 
         # ── Finalize Status ───────────────────────────────────────────────────
-        self._phase = "COMPLETED"
-        self._status = "COMPLETED" if not self._cancelled else "CANCELLED"
+        phase_statuses = {str(result.get("status", "UNKNOWN")).upper()
+                          for result in self._phase_results.values()}
+        if self._cancelled:
+            self._status = "CANCELLED"
+        elif not phase_statuses or phase_statuses & {"FAILED", "ERROR", "PARTIAL", "UNKNOWN", "NO_ENRICHMENT", "BLOCKED"}:
+            self._status = "PARTIAL"
+        else:
+            self._status = "COMPLETED"
+        self._phase = self._status
         self._append_log(
             "SAGA MONITOR",
             (

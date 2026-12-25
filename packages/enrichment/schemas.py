@@ -284,7 +284,6 @@ def stage1_record_to_stage2_input(
         or record.get("clee")
         or record.get("cik")
         or record.get("lei")
-        or "unknown-org"
     )
     name = (
         record.get("company_name")
@@ -294,6 +293,8 @@ def stage1_record_to_stage2_input(
         or record.get("raz_social")
         or ""
     )
+    if not org_id or not isinstance(name, str) or not name.strip():
+        raise ValueError("Stage 2 requires a source organization identity and name")
     raw_country = str(
         record.get("country_code")
         or record.get("country")
@@ -307,14 +308,8 @@ def stage1_record_to_stage2_input(
         country = raw_country[:2] or default_country
 
     website = record.get("website") or record.get("www")
-    verified_domain = record.get("verified_domain") or record.get("domain")
-    if not verified_domain and isinstance(website, str) and website.strip():
-        candidate = website.strip()
-        if not candidate.startswith(("http://", "https://")):
-            candidate = "https://" + candidate
-        host = (urlparse(candidate).hostname or "").lower().removeprefix("www.")
-        if "." in host:
-            verified_domain = host
+    # A source domain or syntactically valid URL is a candidate, not proof of ownership.
+    verified_domain = record.get("verified_domain")
 
     category = (
         record.get("business_category")
@@ -328,7 +323,7 @@ def stage1_record_to_stage2_input(
     return Stage2OrganizationInput(
         organization_id=str(org_id),
         raw_observation_id=str(record["raw_observation_id"]) if record.get("raw_observation_id") else None,
-        company_name=str(name).strip() or str(org_id),
+        company_name=name.strip(),
         country=country,
         state=str(record.get("state_code") or record.get("state") or "") or None,
         state_name=str(record.get("state_name") or record.get("entidad") or "") or None,

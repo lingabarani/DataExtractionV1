@@ -252,7 +252,7 @@ export function OrchestrationCommandCenter() {
         message: string;
       }>("/orchestration/start", {
         ...payload,
-        sources: activeSources,
+        sources: payload.pipeline_scope === "STAGES_1_3" ? payload.sources : activeSources,
       });
 
       setActiveWorkflowId(res.workflow_id);
@@ -266,27 +266,18 @@ export function OrchestrationCommandCenter() {
       setWorkflowStatus({
         workflow_id: res.workflow_id,
         run_id: res.run_id,
-        status: "RUNNING",
-        current_stage: "REGISTRY_INGESTION",
-        current_agent: "Agent 1 (Registry Harvester)",
+        status: "ACCEPTED",
+        pipeline_scope: payload.pipeline_scope ?? "FULL",
+        current_stage: "AWAITING_TELEMETRY",
+        current_agent: "Awaiting Temporal status",
         elapsed_seconds: 0,
-        progress_pct: 5,
-        current_queue: "registry-harvester",
+        progress_pct: 0,
+        current_queue: "",
         records_processed: 0,
-        records_waiting: payload.data_count,
+        records_waiting: 0,
         failures_count: 0,
         retries_count: 0,
-        stages: {
-          REGISTRY_INGESTION: {
-            id: "REGISTRY_INGESTION",
-            name: "Registry Harvester",
-            agent_num: 1,
-            status: "RUNNING",
-            duration_seconds: 1,
-            records_in: payload.data_count,
-            records_out: 0,
-          },
-        },
+        stages: {},
         kpis: fallbackKpis,
         agents: {},
       });

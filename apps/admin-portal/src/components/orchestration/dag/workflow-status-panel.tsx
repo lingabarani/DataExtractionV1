@@ -53,6 +53,7 @@ export function WorkflowStatusPanel({ status }: WorkflowStatusPanelProps) {
             <p className="text-[11px] font-mono text-muted-foreground">
               Workflow ID: {status?.workflow_id ?? "No active execution"}
             </p>
+            {status?.pipeline_scope === "STAGES_1_3" && <p className="text-[11px] text-muted-foreground">Scoped qualification — candidate evidence only; no publication.</p>}
           </div>
         </div>
 
@@ -64,7 +65,7 @@ export function WorkflowStatusPanel({ status }: WorkflowStatusPanelProps) {
               status?.status === "RUNNING" && "border-blue-500/40 bg-blue-500/10 text-blue-500 animate-pulse",
               status?.status === "COMPLETED" && "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
               status?.status === "FAILED" && "border-rose-500/40 bg-rose-500/10 text-rose-500",
-              status?.status === "PAUSED" && "border-amber-500/40 bg-amber-500/10 text-amber-500"
+              ["PAUSED", "PARTIAL", "BLOCKED", "ACCEPTED"].includes(status?.status ?? "") && "border-amber-500/40 bg-amber-500/10 text-amber-500"
             )}
           >
             {status?.status ?? "IDLE"}
@@ -75,7 +76,7 @@ export function WorkflowStatusPanel({ status }: WorkflowStatusPanelProps) {
       {/* Progress Bar */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-muted-foreground">Pipeline Completion</span>
+          <span className="font-semibold text-muted-foreground">Stages finished</span>
           <span className="font-mono font-bold text-foreground">{progressPct.toFixed(1)}%</span>
         </div>
         <Progress value={progressPct} className="h-2 bg-muted/60" />

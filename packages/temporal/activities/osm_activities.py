@@ -296,7 +296,8 @@ async def run_osm_state_extraction_activity(
             mocked = _is_mock_conn(conn)
             loc_cnt = 0
             with conn.cursor() as cur:
-                comp_cnt, _ = bulk_upsert_staging_records(cur, company_records, source="OPENSTREETMAP")
+                comp_cnt, _ = bulk_upsert_staging_records(cur, company_records, source="OPENSTREETMAP",
+                    **({"scope_id": cfg["scope_id"]} if cfg.get("scope_id") else {}))
                 if location_records:
                     try:
                         cur.execute("SAVEPOINT osm_locations_sp;")
@@ -309,14 +310,23 @@ async def run_osm_state_extraction_activity(
                         act_logger.warning("OSM master locations sync notice: %s", loc_err)
             if kg_enabled and not mocked:
                 try:
+                    with conn.cursor() as cur:
+                        cur.execute("SAVEPOINT osm_kg_sp")
                     from packages.infrastructure.kg_ingestion_bridge import ingest_geospatial_observation_batch
                     ingest_geospatial_observation_batch(
                         conn=conn,
                         source_name="OPENSTREETMAP",
                         records=company_records,
-                        run_id=f"{country_code}-{st_code}",
+                        run_id=f"{cfg['scope_id']}-{country_code}-{st_code}" if cfg.get("scope_id") else f"{country_code}-{st_code}",
                     )
+                    with conn.cursor() as cur:
+                        cur.execute("RELEASE SAVEPOINT osm_kg_sp")
                 except Exception as kg_err:
+                    with conn.cursor() as cur:
+                        cur.execute("ROLLBACK TO SAVEPOINT osm_kg_sp")
+                        cur.execute("RELEASE SAVEPOINT osm_kg_sp")
+                    if cfg.get("scope_id"):
+                        raise
                     act_logger.warning("OSM KG batch observation failed for %s-%s: %s", country_code, st_code, kg_err)
             conn.commit()
             with persist_lock:
@@ -340,11 +350,16 @@ async def run_osm_state_extraction_activity(
         from src.osm_state_collector import OSMStateCollector  # type: ignore
 
         try:
+            import hashlib
+            scope = cfg.get("scope_id")
+            progress_suffix = "_" + hashlib.sha256(scope.encode()).hexdigest()[:24] if scope else ""
             collector = OSMStateCollector(
                 workspace_dir=str(OSM_PATH),
-                progress_filename=f"osm_progress_{country_code.lower()}_{st_code.lower()}.json",
+                progress_filename=f"osm_progress_{country_code.lower()}_{st_code.lower()}{progress_suffix}.json",
             )
         except TypeError:
+            if cfg.get("scope_id"):
+                raise
             collector = OSMStateCollector(workspace_dir=str(OSM_PATH))
 
         if dry_run:

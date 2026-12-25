@@ -79,6 +79,29 @@ ignore_missing_imports = true
 # ── Pytest Runner Configuration ──────────────────────────────────────────────
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [
+    ".",
+    "apps/api/src",
+    "apps/publication-adapter/src",
+    "packages/ai/src",
+    "packages/browser/src",
+    "packages/core/src",
+    "packages/data-governance/src",
+    "packages/data-processing/src",
+    "packages/infrastructure/src",
+    "packages/observability/src",
+    "packages/scrapers/google_maps/src",
+    "packages/scrapers/open_map/src",
+    "services/contact-intelligence/src",
+    "services/discovery/src",
+    "services/enrichment/src",
+    "services/entity-resolution/src",
+    "services/freshness/src",
+    "services/master-data/src",
+    "services/search-serving/src",
+    "services/validation/src",
+    "workers/src",
+]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]

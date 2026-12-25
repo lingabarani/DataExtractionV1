@@ -53,6 +53,7 @@ def _ensure_columns_exist(cur, conn, safe_table: str, required_cols: list[tuple[
             conn.commit()
         except Exception:
             conn.rollback()
+            raise
 
 
 @activity.defn(name="normalize_batch")
@@ -137,7 +138,8 @@ async def normalize_batch_activity(source: str, table: str, batch_size: int = 50
                     conn.commit()
             except Exception as q_err:
                 conn.rollback()
-                errors.append(str(q_err))
+                normalized_count = 0
+                errors.append("Normalization transaction failed")
                 activity.logger.warning("DB normalization query error: %s", q_err)
             finally:
                 cur.close()
@@ -327,7 +329,8 @@ async def deduplicate_batch_activity(table: str, batch_size: int = 1000) -> dict
                 dedup.flush_logs()
             except Exception as q_err:
                 conn.rollback()
-                errors.append(str(q_err))
+                merged_count = removed_count = isolated_count = splink_matches = clusters_resolved = 0
+                errors.append("Deduplication transaction failed")
                 activity.logger.warning("DB deduplication query notice: %s", q_err)
             finally:
                 cur.close()
@@ -679,6 +682,8 @@ async def validate_tax_ids_activity(table: str, limit: int = 10000) -> dict:
     conn = None
     try:
         conn = get_connection()
+        if not conn:
+            raise RuntimeError("PostgreSQL connection unavailable")
         if conn:
             cur = conn.cursor()
             try:
@@ -692,11 +697,13 @@ async def validate_tax_ids_activity(table: str, limit: int = 10000) -> dict:
                     else:
                         failed += 1
             except Exception as q_err:
-                activity.logger.warning("DB tax ID validation notice: %s", q_err)
+                conn.rollback()
+                raise
             finally:
                 cur.close()
     except Exception as e:
-        activity.logger.warning("Database connection not active (%s)", e)
+        activity.logger.error("Tax ID validation failed", exc_info=True)
+        raise
     finally:
         if conn:
             release_connection(conn)
@@ -1171,6 +1178,8 @@ async def populate_working_organizations_activity(
     conn = None
     try:
         conn = get_connection()
+        if not conn:
+            raise RuntimeError("PostgreSQL connection unavailable")
         if conn:
             cur = conn.cursor()
             try:
@@ -1241,7 +1250,8 @@ async def populate_working_organizations_activity(
                 conn.commit()
             except Exception as pop_err:
                 conn.rollback()
-                activity.logger.warning("Working layer population error: %s", pop_err)
+                activity.logger.error("Working layer population rolled back", exc_info=True)
+                raise
             finally:
                 cur.close()
     finally:

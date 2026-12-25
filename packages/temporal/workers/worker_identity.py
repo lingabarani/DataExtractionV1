@@ -22,6 +22,7 @@ for p in [str(REPO_ROOT), str(REPO_ROOT / "packages"), str(REPO_ROOT / "packages
 
 from packages.temporal.client import get_temporal_client
 from packages.temporal.config import QUEUE_IDENTITY, WORKER_MAX_ACTIVITIES
+from packages.temporal.activities.scoped_identity_activities import qualify_scoped_identity_activity
 from packages.temporal.activities.pipeline_activities import (
     normalize_batch_activity,
     validate_tax_ids_activity,
@@ -53,6 +54,7 @@ async def run_worker():
     logger.info("Starting Worker 3 (Identity Resolution & Entity Clustering) on queue: %s", TASK_QUEUE)
 
     activities = [
+        qualify_scoped_identity_activity,
         normalize_batch_activity,
         validate_tax_ids_activity,
         deduplicate_batch_activity,

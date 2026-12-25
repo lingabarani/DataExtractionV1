@@ -28,6 +28,7 @@ from packages.infrastructure.metrics import start_worker_metrics_server
 from packages.infrastructure.structured_logger import get_structured_logger
 from packages.temporal.client import get_temporal_client
 from packages.temporal.config import QUEUE_WEBSITE_INTELLIGENCE, WORKER_MAX_ACTIVITIES
+from packages.temporal.activities.scoped_discovery_activities import discover_scoped_websites_activity
 from packages.temporal.activities.website_intelligence_activities import (
     run_website_candidate_resolution_activity,
     run_website_verification_activity,
@@ -55,6 +56,7 @@ async def run_worker():
     logger.info("Starting Worker 8 (Website Intelligence & Enrichment) on queue: %s", TASK_QUEUE)
 
     activities = [
+        discover_scoped_websites_activity,
         run_website_candidate_resolution_activity,
         run_website_verification_activity,
         run_website_crawl_and_enrichment_activity,

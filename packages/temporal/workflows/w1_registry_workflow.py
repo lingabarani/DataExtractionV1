@@ -68,13 +68,14 @@ def resolve_registry_sources(
     raw_sources: Any,
     all_supported: List[str],
     configured_defaults: List[str] | None = None,
+    *, strict: bool = True,
 ) -> List[str]:
     """
     Expands UI/API source groups (e.g. 'registry_sources') into concrete
     Agent 1 scraper keys while preserving operator exclusions.
     """
-    defaults = [s for s in (configured_defaults or all_supported) if s in all_supported]
-    if not defaults:
+    defaults = [s for s in (configured_defaults if strict and configured_defaults is not None else configured_defaults or all_supported) if s in all_supported]
+    if not defaults and not strict:
         defaults = list(all_supported)
 
     if raw_sources is None:
@@ -87,14 +88,16 @@ def resolve_registry_sources(
     else:
         requested = [str(s).strip().lower() for s in raw_sources if str(s).strip()]
 
+    excluded = {SOURCE_ALIASES.get(str(k).strip().lower(), str(k).strip().lower())
+                for k, enabled in raw_sources.items() if not enabled} if strict and isinstance(raw_sources, dict) else set()
     resolved: List[str] = []
     for item in requested:
         canonical = SOURCE_ALIASES.get(item, item)
         if canonical in GROUP_SOURCE_ALIASES:
             for src in defaults:
-                if src not in resolved:
+                if src not in resolved and src not in excluded:
                     resolved.append(src)
-        elif canonical in all_supported and canonical not in resolved:
+        elif canonical in all_supported and canonical not in resolved and canonical not in excluded:
             resolved.append(canonical)
     return resolved
 
@@ -165,6 +168,7 @@ class Agent1RegistryWorkflow:
             config.get("sources"),
             all_supported=supported_keys,
             configured_defaults=default_sources,
+            strict=bool(config.get("scope_id")),
         )
         workflow.logger.info(
             "[Agent 1] Resolved registry sources (requested=%s -> resolved=%s)",
@@ -188,6 +192,8 @@ class Agent1RegistryWorkflow:
 
             source_cfg = dict(config.get(source_name, {"mode": default_mode}))
             source_cfg.setdefault("mode", default_mode)
+            if config.get("scope_id"):
+                source_cfg["scope_id"] = config["scope_id"]
             if "data_count" in config and "limit" not in source_cfg:
                 source_cfg["limit"] = config["data_count"]
             if source_name == "sec_edgar" and "sec_default_mode" in config and "mode" not in config.get(source_name, {}):
@@ -201,6 +207,7 @@ class Agent1RegistryWorkflow:
                     args=[source_cfg],
                     task_queue=TASK_QUEUE,
                     start_to_close_timeout=timedelta(hours=4),
+                    **({"heartbeat_timeout": timedelta(minutes=2)} if config.get("scope_id") else {}),
                     retry_policy=REGISTRY_RETRY_POLICY,
                 )
                 act_status = str((res or {}).get("status", "SUCCESS")).upper()
@@ -208,8 +215,10 @@ class Agent1RegistryWorkflow:
                     self._results[source_name] = {**res, "status": act_status}
                 elif act_status == "FAILED":
                     self._results[source_name] = {**res, "status": "FAILED"}
+                elif act_status not in ("SUCCESS", "COMPLETED") or int(res.get("error_count", 0) or 0):
+                    self._results[source_name] = {**res, "status": "PARTIAL"}
                 else:
-                    self._results[source_name] = {"status": "SUCCESS", **res}
+                    self._results[source_name] = {**res, "status": "SUCCESS"}
             except Exception as exc:
                 workflow.logger.error("[Agent 1] Registry source %s failed: %s", source_name, exc)
                 self._results[source_name] = {"status": "FAILED", "error": str(exc)}
@@ -237,11 +246,12 @@ class Agent1RegistryWorkflow:
         sources_failed = len([s for s, r in self._results.items() if isinstance(r, dict) and r.get("status") == "FAILED"])
         sources_skipped = len([s for s, r in self._results.items() if isinstance(r, dict) and r.get("status") in ("SKIPPED", "SKIPPED_UNCONFIGURED")])
 
+        sources_partial = sum(r.get("status") == "PARTIAL" for r in self._results.values() if isinstance(r, dict))
         if not sources_to_run:
             self._status = "SKIPPED"
-        elif sources_successful == 0 and sources_failed > 0:
+        elif sources_successful == 0 and sources_failed > 0 and not sources_partial:
             self._status = "FAILED"
-        elif sources_failed > 0:
+        elif sources_failed > 0 or sources_partial > 0:
             self._status = "COMPLETED_WITH_ERRORS"
         elif sources_successful == 0 and sources_skipped > 0:
             self._status = "SKIPPED"
@@ -251,7 +261,7 @@ class Agent1RegistryWorkflow:
         total_staged = sum(
             int(r.get("inserted_count", 0) or 0)
             for r in self._results.values()
-            if isinstance(r, dict) and r.get("status") == "SUCCESS"
+            if isinstance(r, dict) and r.get("status") in ("SUCCESS", "PARTIAL")
         )
         duration_seconds = round(max((_safe_wf_now() - wf_start).total_seconds(), 0.0), 2)
         return {

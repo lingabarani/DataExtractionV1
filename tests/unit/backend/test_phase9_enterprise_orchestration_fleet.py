@@ -107,6 +107,7 @@ class TestEnterpriseOrchestrationFleet(unittest.IsolatedAsyncioTestCase):
         wf = Agent3IdentityWorkflow()
         with patch("temporalio.workflow.info") as mock_info, \
              patch("temporalio.workflow.logger"), \
+             patch("temporalio.workflow.patched", return_value=True), \
              patch("temporalio.workflow.wait_condition", new=AsyncMock()), \
              patch("temporalio.workflow.execute_activity", new=AsyncMock(return_value={"status": "SUCCESS", "merged": 5})):
 

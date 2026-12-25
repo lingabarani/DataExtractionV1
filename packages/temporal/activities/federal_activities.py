@@ -8,6 +8,7 @@ with periodic Temporal heartbeats and structured telemetry parsing.
 """
 
 import asyncio
+from collections import deque
 import json
 import logging
 import os
@@ -74,9 +75,9 @@ def _parse_scraper_output(script_name: str, stdout_text: str) -> Dict[str, Any]:
     return {"inserted_count": 0}
 
 
-def _drain_stream(stream, sink: List[str]) -> None:
+def _drain_stream(stream, sink) -> None:
     try:
-        for line in iter(stream.readline, ""):
+        for line in iter(lambda: stream.readline(8192), ""):
             sink.append(line)
     finally:
         try:
@@ -90,11 +91,16 @@ def _run_scraper(
     cli_args: list[str],
     timeout: Optional[int] = None,
     heartbeat_interval: Optional[float] = None,
+    *,
+    scope_id: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> dict:
     """Execute a federal scraper as a managed subprocess with periodic heartbeats."""
     reg_cfg = config_manager.get_registry_config()
     eff_timeout = int(timeout if timeout is not None else reg_cfg.get("scraper_timeout_seconds", 7200))
     eff_hb = float(heartbeat_interval if heartbeat_interval is not None else reg_cfg.get("heartbeat_interval_seconds", 10.0))
+    if eff_timeout <= 0 or eff_hb <= 0:
+        raise ValueError("Registry subprocess timing configuration must be positive")
     eff_hb = max(eff_hb, 0.5)
 
     script_path = SCRAPERS_DIR / script_name
@@ -110,6 +116,12 @@ def _run_scraper(
         "PYTHONPATH": str(SCRAPERS_DIR.parent.parent.parent),
     }
 
+    # Only the managed child receives a scope; never inherit a stale parent value.
+    env.pop("DEX_COLLECTION_SCOPE_ID", None)
+    if scope_id is not None:
+        from packages.database.repositories.pipeline_runs import validate_run_id
+        env["DEX_COLLECTION_SCOPE_ID"] = validate_run_id(scope_id)
+
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -121,8 +133,10 @@ def _run_scraper(
         env=env,
     )
 
-    stdout_lines: List[str] = []
-    stderr_lines: List[str] = []
+    # Keep a bounded tail, not the entire output of multi-hour scrapes.
+    max_chunks = int(reg_cfg.get("subprocess_log_chunks", 128))
+    stdout_lines = deque(maxlen=max(1, min(max_chunks, 1024)))
+    stderr_lines = deque(maxlen=max(1, min(max_chunks, 1024)))
     t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, stdout_lines), daemon=True)
     t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, stderr_lines), daemon=True)
     t_out.start()
@@ -134,10 +148,13 @@ def _run_scraper(
     while proc.poll() is None:
         now = time.monotonic()
         elapsed = now - start_ts
-        if elapsed > eff_timeout:
+        if (cancel_event is not None and cancel_event.is_set()) or elapsed > eff_timeout:
             proc.kill()
+            proc.wait(timeout=10)
             t_out.join(timeout=2)
             t_err.join(timeout=2)
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Registry subprocess cancelled")
             raise TimeoutError(f"{script_name} timed out after {eff_timeout}s")
         if now - last_hb >= eff_hb:
             _safe_heartbeat(f"Running {script_name} ({int(elapsed)}s)")
@@ -152,11 +169,12 @@ def _run_scraper(
     _safe_heartbeat(f"Completed {script_name} exit_code={proc.returncode}")
 
     if proc.returncode != 0:
-        error_tail = stderr_text[-1000:] if stderr_text else stdout_text[-1000:] or "(no stderr)"
-        logger.error("%s failed: exit_code=%d stderr=%s", script_name, proc.returncode, error_tail)
-        raise RuntimeError(f"{script_name} exited with code {proc.returncode}: {error_tail}")
+        logger.error("%s failed: exit_code=%d", script_name, proc.returncode)
+        raise RuntimeError(f"{script_name} exited with code {proc.returncode}")
 
     parsed = _parse_scraper_output(script_name, stdout_text)
+    if "status" not in parsed:
+        raise RuntimeError(f"{script_name} returned no structured completion status")
     default_source = script_name.replace("fetch_", "").replace(".py", "").upper()
 
     return {
@@ -167,9 +185,27 @@ def _run_scraper(
         "error_count": int(parsed.get("error_count", 0) or 0),
         "skipped_count": int(parsed.get("skipped_count", 0) or 0),
         "reason": parsed.get("reason"),
-        "stdout_tail": stdout_text[-3000:] if stdout_text else "",
+        # Raw subprocess output may contain credentials or source records.
+        "stdout_tail": "",
         "script": script_name,
     }
+
+
+async def _run_managed_scraper(script_name: str, cli_args: list[str], args: dict) -> dict:
+    """Stop the child on activity cancellation, including while it runs in a thread."""
+    cancelled = threading.Event()
+    task = asyncio.create_task(asyncio.to_thread(
+        _run_scraper, script_name, cli_args, scope_id=args.get("scope_id"), cancel_event=cancelled
+    ))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        cancelled.set()
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            pass
+        raise
 
 
 # ── Activity Definitions ──────────────────────────────────────────────────────
@@ -181,7 +217,7 @@ async def run_cms_npi_activity(args: dict) -> dict:
         "--limit", str(args.get("limit", 50000)),
         "--mode", str(args.get("mode", "incremental")),
     ]
-    return await asyncio.to_thread(_run_scraper, "fetch_cms_npi.py", cli_args)
+    return await _run_managed_scraper("fetch_cms_npi.py", cli_args, args)
 
 
 @activity.defn(name="run_sec_edgar")
@@ -197,7 +233,7 @@ async def run_sec_edgar_activity(args: dict) -> dict:
     ]
     if "limit" in args and args["limit"] is not None:
         cli_args += ["--limit", str(args["limit"])]
-    return await asyncio.to_thread(_run_scraper, "fetch_sec_edgar.py", cli_args)
+    return await _run_managed_scraper("fetch_sec_edgar.py", cli_args, args)
 
 
 @activity.defn(name="run_fdic")
@@ -210,7 +246,7 @@ async def run_fdic_activity(args: dict) -> dict:
     ]
     if "limit" in args and args["limit"] is not None:
         cli_args += ["--limit", str(args["limit"])]
-    return await asyncio.to_thread(_run_scraper, "fetch_fdic.py", cli_args)
+    return await _run_managed_scraper("fetch_fdic.py", cli_args, args)
 
 
 @activity.defn(name="run_usaspending")
@@ -224,7 +260,7 @@ async def run_usaspending_activity(args: dict) -> dict:
     ]
     if "limit" in args and args["limit"] is not None:
         cli_args += ["--limit", str(args["limit"])]
-    return await asyncio.to_thread(_run_scraper, "fetch_usaspending.py", cli_args)
+    return await _run_managed_scraper("fetch_usaspending.py", cli_args, args)
 
 
 @activity.defn(name="run_propublica")
@@ -235,7 +271,7 @@ async def run_propublica_activity(args: dict) -> dict:
         cli_args += ["--state", str(args["state"])]
     if "limit" in args and args["limit"] is not None:
         cli_args += ["--limit", str(args["limit"])]
-    return await asyncio.to_thread(_run_scraper, "fetch_propublica.py", cli_args)
+    return await _run_managed_scraper("fetch_propublica.py", cli_args, args)
 
 
 @activity.defn(name="run_sam_gov")
@@ -244,7 +280,7 @@ async def run_sam_gov_activity(args: dict) -> dict:
     cli_args = ["--mode", str(args.get("mode", "incremental"))]
     if "limit" in args and args["limit"] is not None:
         cli_args += ["--limit", str(args["limit"])]
-    return await asyncio.to_thread(_run_scraper, "fetch_sam_gov.py", cli_args)
+    return await _run_managed_scraper("fetch_sam_gov.py", cli_args, args)
 
 
 @activity.defn(name="enrich_gleif_lei")

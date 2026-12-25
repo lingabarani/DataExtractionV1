@@ -36,6 +36,7 @@ export function StartScrapingModal({
   onSubmit,
   isSubmitting,
 }: StartScrapingModalProps) {
+  const [pipelineScope, setPipelineScope] = useState<"FULL" | "STAGES_1_3">("FULL");
   const [dataCount, setDataCount] = useState<number>(5000);
   const [selectedCountries, setSelectedCountries] = useState<string[]>(["US"]);
   const [sources, setSources] = useState({
@@ -62,10 +63,11 @@ export function StartScrapingModal({
 
   const handleStart = async () => {
     await onSubmit({
+      pipeline_scope: pipelineScope,
       data_count: dataCount,
       countries: selectedCountries,
       sources,
-      execution_mode: executionMode,
+      execution_mode: pipelineScope === "STAGES_1_3" ? "INCREMENTAL" : executionMode,
     });
   };
 
@@ -87,6 +89,14 @@ export function StartScrapingModal({
         </DialogHeader>
 
         <div className="space-y-5 py-2">
+          <div className="space-y-2">
+            <label htmlFor="pipeline-scope" className="text-xs font-semibold text-muted-foreground">Execution scope</label>
+            <select id="pipeline-scope" value={pipelineScope} onChange={(e) => setPipelineScope(e.target.value as "FULL" | "STAGES_1_3")} className="w-full rounded-md border border-border bg-background p-2 text-sm">
+              <option value="FULL">Full pipeline</option>
+              <option value="STAGES_1_3">Stages 1–3 scoped qualification</option>
+            </select>
+            {pipelineScope === "STAGES_1_3" && <p className="text-xs text-muted-foreground">US/Mexico incremental collection, website enrichment, and bounded identity candidate evidence only. Requires migration 042; no canonical promotion or publication.</p>}
+          </div>
           {/* Section 1: Data Count */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">

@@ -214,3 +214,14 @@ A change requires an ADR when it introduces or replaces:
 - a cross-stage ownership rule.
 
 See `docs/adr/README.md`.
+
+## Controlled six-package migration (increment 1)
+
+The approved target is `packages/core`, `packages/database`,
+`packages/agents`, `packages/integrations`, `packages/services`, and
+`packages/workflows`. The first functional boundaries and transitional
+compatibility imports are described in
+[ADR 0011](docs/adr/0011-controlled-six-package-transition.md). Existing
+`packages/api`, `packages/temporal`, `packages/scrapers`, and other legacy
+modules are still active; this document does not assert that consolidation or
+full seven-stage operational acceptance is complete.

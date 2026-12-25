@@ -74,12 +74,16 @@ class TestPhase3DatabaseHardening(unittest.TestCase):
     @patch("packages.infrastructure.db_connector._PG_POOL")
     def test_connection_pool_test_on_borrow(self, mock_pool):
         """Verifies that stale or closed connections are detected and replaced on checkout."""
+        import psycopg2
+        mock_pool.closed = False
         stale_conn = MagicMock()
+        stale_conn.closed = 0
         stale_cur = MagicMock()
-        stale_cur.execute.side_effect = Exception("Connection closed by remote server")
+        stale_cur.execute.side_effect = psycopg2.OperationalError("Connection closed by remote server")
         stale_conn.cursor.return_value.__enter__.return_value = stale_cur
 
         fresh_conn = MagicMock()
+        fresh_conn.closed = 0
         fresh_cur = MagicMock()
         fresh_cur.execute.return_value = None
         fresh_conn.cursor.return_value.__enter__.return_value = fresh_cur

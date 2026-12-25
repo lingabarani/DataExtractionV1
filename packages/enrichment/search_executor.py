@@ -109,7 +109,7 @@ def classify_search_result(
         "contact_details",
         "leadership",
     }:
-        return "official_website"
+        return "website_candidate"
     return "third_party_mention"
 
 

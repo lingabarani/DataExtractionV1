@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from packages.infrastructure.config_manager import config_manager
-from packages.infrastructure.db_connector import close_connection_pool, get_db_pool_status
+from packages.infrastructure.db_connector import close_connection_pool, get_db_pool_status, check_database_ready
 from packages.infrastructure.structured_logger import get_structured_logger
 from packages.infrastructure.metrics import get_metrics_response, record_request_metrics
 from packages.api.middleware.rate_limiter import RateLimitMiddleware
@@ -289,20 +289,20 @@ def create_app() -> FastAPI:
         return liveness()
 
     @app.get("/api/health", tags=["Health"])
-    def legacy_health() -> Dict[str, Any]:
-        pool = get_db_pool_status()
-        return {
-            "status": "ok",
+    def legacy_health() -> JSONResponse:
+        ready = check_database_ready()
+        return JSONResponse(status_code=200 if ready else 503, content={
+            "status": "ok" if ready else "degraded",
             "service": "DataExtraction API",
-            "database": "connected" if pool.get("initialized") else "unavailable",
+            "database": "connected" if ready else "unavailable",
             "timestamp": time.time(),
-        }
+        })
 
     @app.get("/health/ready", tags=["Health"], include_in_schema=False)
     @app.get("/readyz", tags=["Health"], include_in_schema=False)
     def readiness() -> JSONResponse:
         pool = get_db_pool_status()
-        is_ready = bool(pool.get("initialized"))
+        is_ready = check_database_ready()
         status_code = 200 if is_ready else 503
         return JSONResponse(
             status_code=status_code,

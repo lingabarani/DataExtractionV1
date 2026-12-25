@@ -5,12 +5,26 @@
  */
 
 function resolveApiUrl(): string {
-  const raw = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api";
+  const raw = process.env.NEXT_PUBLIC_API_URL?.trim() || "/api";
   const trimmed = raw.trim().replace(/\/+$/, "");
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
 }
 
-const API_URL = resolveApiUrl();
+export const API_URL = resolveApiUrl();
+
+/** Never send bearer credentials to an origin other than the configured backend. */
+function authenticatedUrl(path: string): string {
+  const browserOrigin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+  const base = new URL(API_URL, browserOrigin);
+  const candidate = /^https?:\/\//i.test(path) || path.startsWith("/api/")
+    ? new URL(path, base.origin)
+    : new URL(`${API_URL}${path.startsWith("/") ? path : "/" + path}`, browserOrigin);
+  if (candidate.origin !== base.origin || candidate.username || candidate.password
+      || !candidate.pathname.startsWith(`${base.pathname.replace(/\/+$/, "")}/`)) {
+    throw new Error("Request target is outside the configured API");
+  }
+  return /^https?:\/\//i.test(API_URL) ? candidate.href : candidate.pathname + candidate.search;
+}
 
 const TOKEN_KEY = "dataextraction_token";
 const USER_KEY = "dataextraction_user";
@@ -18,7 +32,7 @@ const LEGACY_TOKEN_KEYS = ["oneextraction_token", "prospex_token"];
 const LEGACY_USER_KEYS = ["oneextraction_user", "prospex_user"];
 const LEGACY_PLACEHOLDER_TOKEN = "dataextraction-admin-session-active";
 
-function getToken(): string | null {
+export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   let token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
@@ -42,8 +56,9 @@ function getToken(): string | null {
 /** Appends the auth token as ?token= (EventSource cannot send an Authorization header). */
 export function withAuthToken(url: string): string {
   const token = getToken();
-  if (!token) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+  const target = authenticatedUrl(url);
+  if (!token) return target;
+  return `${target}${target.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
 }
 export function clearAuth(): void {
   if (typeof window === "undefined") return;
@@ -78,14 +93,13 @@ async function request<T>(path: string, options?: ApiRequestOptions): Promise<T>
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = /^https?:\/\//i.test(path) ? path : `${API_URL}${path}`;
+    const url = authenticatedUrl(path);
     const res = await fetch(url, {
       ...options,
       headers,
-      signal: options?.signal || controller.signal,
+      signal: options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
+      redirect: "error",
     });
-    clearTimeout(timeoutId);
-
     if (res.status === 401) {
       clearAuth();
       throw new Error("Unauthorized. Access denied (HTTP 401).");
@@ -108,13 +122,15 @@ async function request<T>(path: string, options?: ApiRequestOptions): Promise<T>
       throw new Error(message);
     }
 
-    return res.json();
+    if (res.status === 204) return undefined as T;
+    return await res.json() as T;
   } catch (err: unknown) {
-    clearTimeout(timeoutId);
     if (err instanceof Error && err.name === "AbortError") {
-      throw new Error(`API request to ${path} timed out after ${timeoutMs}ms`);
+      throw new Error(`API request timed out after ${timeoutMs}ms`);
     }
     throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -141,7 +157,7 @@ export const api = {
     const token = getToken();
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-    const res = await fetch(`${API_URL}${path}`, { headers });
+    const res = await fetch(authenticatedUrl(path), { headers, redirect: "error" });
 
     if (res.status === 401) {
       clearAuth();
@@ -179,9 +195,7 @@ export const api = {
     if (typeof window === "undefined") {
       return () => {};
     }
-    const token = getToken();
-    const delimiter = path.includes("?") ? "&" : "?";
-    const url = `${API_URL}${path}${token ? `${delimiter}token=${encodeURIComponent(token)}` : ""}`;
+    const url = withAuthToken(authenticatedUrl(path));
     const eventSource = new EventSource(url);
 
     eventSource.addEventListener("telemetry", (event: MessageEvent) => {

@@ -157,8 +157,8 @@ def test_stage2_agent8_enforces_robots_txt_before_crawl() -> None:
     src = (
         REPO_ROOT / "packages" / "temporal" / "activities" / "website_intelligence_activities.py"
     ).read_text(encoding="utf-8")
-    assert "robots_checker = get_robots()" in src
-    assert "await robots_checker.allowed(start_url)" in src
+    assert "robots_checker = await get_robots(start_url)" in src
+    assert "robots_checker.can_fetch(start_url)" in src
     assert "domains_robots_blocked" in src
 
 
@@ -242,7 +242,9 @@ def test_stage2_query_generator_and_website_discoverer_searxng() -> None:
 
     sx = SearXNGClient(base_url="http://searxng.local:8080", http_transport=httpx.MockTransport(handler))
     discoverer = WebsiteDiscoverer(searxng_client=sx)
-    url, method = asyncio.run(discoverer.discover_candidate({"name": "Acme Robotics", "city": "Austin", "state_code": "TX"}))
+    from unittest.mock import patch
+    with patch("packages.integrations.searxng.is_safe_url", return_value=(True, "")):
+        url, method = asyncio.run(discoverer.discover_candidate({"name": "Acme Robotics", "city": "Austin", "state_code": "TX"}))
     assert url == "https://acmerobotics.com"
     assert method == "searxng"
 

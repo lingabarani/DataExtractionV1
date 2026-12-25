@@ -43,6 +43,16 @@ async def fetch_dlq_records_activity(config: dict) -> dict:
     Returns:
         {"records": list[dict], "total": int}
     """
+    if config.get("claim_token"):
+        from packages.database.repositories.dlq import DLQRepository
+        from packages.infrastructure.db_connector import get_connection, release_connection
+        repo = DLQRepository(get_connection, release_connection)
+        record = repo.claim(
+            config["claim_token"], source=config.get("source"),
+            exclude=config.get("exclude_ids", []),
+            lease_seconds=config["lease_seconds"], max_attempts=config["max_attempts"],
+        )
+        return {"records": [record] if record else [], "total": int(record is not None)}
     activity.logger.info("Fetching DLQ records: limit=%s", config.get("limit", 100))
 
     from dead_letter_queue import get_dead_letter_records  # type: ignore
@@ -69,7 +79,7 @@ async def fetch_dlq_records_activity(config: dict) -> dict:
 
 
 @activity.defn(name="resolve_dlq_record")
-async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = "") -> dict:
+async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = "", claim_token: Optional[str] = None) -> dict:
     """
     Marks a DLQ record as RESOLVED or DISCARDED.
 
@@ -81,6 +91,11 @@ async def resolve_dlq_record_activity(record_id: str, status: str, notes: str = 
     Returns:
         {"record_id": str, "status": str, "updated": bool}
     """
+    if claim_token:
+        from packages.database.repositories.dlq import DLQRepository
+        from packages.infrastructure.db_connector import get_connection, release_connection
+        DLQRepository(get_connection, release_connection).finish(int(record_id), claim_token, status, notes)
+        return {"record_id": record_id, "status": status, "updated": True}
     activity.logger.info("Resolving DLQ record: id=%s status=%s", record_id, status)
 
     from dead_letter_queue import discard_dead_letter, resolve_dead_letter  # type: ignore
@@ -131,22 +146,12 @@ async def get_dlq_stats_activity(_: dict | None = None) -> dict:
             "by_source": list[dict]
         }
     """
-    from dead_letter_queue import get_dead_letter_stats  # type: ignore
-    from db_connector import get_connection, release_connection  # type: ignore
+    from packages.infrastructure.dead_letter_queue import get_dead_letter_stats
+    from packages.database.transactions import transaction
+    from packages.infrastructure.db_connector import get_connection, release_connection
 
-    stats = {"total": 0, "pending": 0, "resolved": 0, "discarded": 0, "by_source": []}
-    conn = None
-    try:
-        conn = get_connection()
-        if conn:
-            stats = get_dead_letter_stats(conn)
-    except Exception as e:
-        activity.logger.warning("DLQ stats notice: %s", e)
-    finally:
-        if conn:
-            release_connection(conn)
-
-    return stats
+    with transaction(get_connection, release_connection, read_only=True) as conn:
+        return get_dead_letter_stats(conn, strict=True)
 
 
 @activity.defn(name="storage_query")

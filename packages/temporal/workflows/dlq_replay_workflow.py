@@ -10,6 +10,7 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
+from packages.workflows.orchestration.recovery import governance_outcome
 
 with workflow.unsafe.imports_passed_through():
     from packages.temporal.activities.storage_activities import (
@@ -75,6 +76,8 @@ class DLQReplayWorkflow:
         self._replayed: int = 0
         self._failed: int = 0
         self._escalated: int = 0
+        self._quarantined: int = 0
+        self._reprocess_required: int = 0
 
     @workflow.query
     def get_status(self) -> dict:
@@ -83,11 +86,15 @@ class DLQReplayWorkflow:
             "replayed": self._replayed,
             "failed": self._failed,
             "escalated": self._escalated,
-            "total_processed": self._replayed + self._failed + self._escalated,
+            "quarantined": self._quarantined,
+            "reprocess_required": self._reprocess_required,
+            "total_processed": self._replayed + self._failed + self._escalated + self._quarantined + self._reprocess_required,
         }
 
     @workflow.run
     async def run(self, config: dict) -> dict:
+        if workflow.patched("dlq-fenced-outcomes-v1"):
+            return await self._run_fenced(config)
         limit = config.get("limit", 100)
         mode  = config.get("mode", "auto")  # "auto" | "manual"
         source_filter = config.get("source")  # Optional: filter by source
@@ -170,3 +177,69 @@ class DLQReplayWorkflow:
             "failed": self._failed,
             "escalated": self._escalated,
         }
+
+    async def _run_fenced(self, config: dict) -> dict:
+        """New executions use per-record leases; old histories retain their commands."""
+        limit = int(config.get("limit", 100))
+        attempts = int(config.get("max_attempts", 3))
+        lease = int(config.get("lease_seconds", 10800))
+        if not 1 <= limit <= 1000 or not 1 <= attempts <= 20 or not 7800 <= lease <= 86400:
+            raise ValueError("Invalid replay bounds")
+        counts = {"resolved": 0, "quarantined": 0, "reprocess_required": 0,
+                  "pending": 0, "escalated": 0}
+        seen: list[int] = []
+        for index in range(limit):
+            token = f"{workflow.info().run_id}:{index}"
+            claimed = await workflow.execute_activity(
+                fetch_dlq_records_activity,
+                args=[{"claim_token": token, "source": config.get("source"),
+                       "exclude_ids": seen, "lease_seconds": lease, "max_attempts": attempts}],
+                task_queue="storage-ops",
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+            records = claimed["records"]
+            if not records:
+                break
+            record = records[0]
+            record_id = int(record["id"])
+            seen.append(record_id)
+            source = record["source_name"]
+            payload = record["raw_payload"]
+            # Bulk ingestion handlers do not prove recovery of a specific failed record.
+            # Do not run an unrelated full scrape or mark it resolved.
+            outcome, note = "REPROCESS_REQUIRED", "Exact record recovery handler not qualified"
+            if source == "GOVERNANCE_CERTIFICATION_GATE":
+                if not isinstance(payload, dict) or not payload.get("org_id"):
+                    outcome, note = "ESCALATED", "Missing original organization identity"
+                else:
+                    try:
+                        result = await workflow.execute_activity(
+                            recover_governance_dlq_record_activity, args=[payload],
+                            task_queue=TASK_QUEUE_MAP[source],
+                            start_to_close_timeout=timedelta(hours=2),
+                            heartbeat_timeout=timedelta(minutes=5), retry_policy=DLQ_RETRY,
+                        )
+                        outcome, note = governance_outcome(payload, result)
+                    except ActivityError:
+                        outcome = "ESCALATED" if record["retry_count"] >= attempts else "PENDING"
+                        note = "Recovery activity failed"
+            elif source not in ACTIVITY_MAP:
+                outcome, note = "ESCALATED", "No registered recovery handler"
+            finalized = await workflow.execute_activity(
+                resolve_dlq_record_activity,
+                args=[str(record_id), outcome, note, token],
+                task_queue="storage-ops", start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+            if not finalized.get("updated"):
+                raise RuntimeError("DLQ finalization unconfirmed")
+            counts[outcome.lower()] += 1
+            self._replayed = counts["resolved"]
+            self._failed = counts["pending"]
+            self._escalated = counts["escalated"]
+            self._quarantined = counts["quarantined"]
+            self._reprocess_required = counts["reprocess_required"]
+
+        return {"mode": config.get("mode", "auto"), "records_fetched": len(seen),
+                "replayed": counts["resolved"], "failed": counts["pending"], **counts}

@@ -32,12 +32,12 @@ class TestProductionReliabilityAudit(unittest.TestCase):
         """Federal scraper subprocesses must run via asyncio.to_thread to avoid blocking event loop."""
         activities_file = REPO_ROOT / "packages" / "temporal" / "activities" / "federal_activities.py"
         content = activities_file.read_text(encoding="utf-8")
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_cms_npi.py\"", content)
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_sec_edgar.py\"", content)
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_fdic.py\"", content)
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_usaspending.py\"", content)
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_propublica.py\"", content)
-        self.assertIn("await asyncio.to_thread(_run_scraper, \"fetch_sam_gov.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_cms_npi.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_sec_edgar.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_fdic.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_usaspending.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_propublica.py\"", content)
+        self.assertIn("await _run_managed_scraper(\"fetch_sam_gov.py\"", content)
 
     def test_duplicates_router_no_tablesample(self):
         """Duplicates router must not use TABLESAMPLE since us_leads is a PostgreSQL view."""

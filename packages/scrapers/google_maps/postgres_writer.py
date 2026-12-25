@@ -81,6 +81,8 @@ def upsert_gmaps_places_to_postgres(
     conn: Any,
     places: List[Dict[str, Any]],
     source_label: str = CANONICAL_GMAPS_SOURCE,
+    *,
+    scope_id: str | None = None,
 ) -> Dict[str, Any]:
     """
     Batch upserts canonical Google Maps places into `staging_dataextraction.staging_companies`
@@ -297,6 +299,12 @@ def upsert_gmaps_places_to_postgres(
                     except Exception as row_err:
                         logger.warning("Failed to upsert GMaps staging company %s: %s", row_tuple[0], row_err)
                         failed += 1
+
+        if scope_id is not None:
+            from packages.database.repositories.pipeline_runs import record_membership
+            if failed or inserted != len(dedup_rows):
+                raise RuntimeError("Cannot register an incomplete scoped Google Maps batch")
+            record_membership(cur, scope_id, canonical_source, (row[0] for row in dedup_rows))
 
         # Best-effort idempotent sync to master_dataextraction.locations on real PG connections
         if locations_batch and not is_mock_conn:

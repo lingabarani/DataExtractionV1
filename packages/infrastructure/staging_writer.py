@@ -11,15 +11,18 @@ Zero writes target legacy public serving views.
 
 import json
 import logging
+import os
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 import psycopg2.extras
 
+from packages.database.repositories.pipeline_runs import record_membership
+
 logger = logging.getLogger("dataextraction.infrastructure.staging_writer")
 
 
-def upsert_staging_record(cur, record: Dict[str, Any], source: str = "FEDERAL_SCRAPER") -> None:
+def upsert_staging_record(cur, record: Dict[str, Any], source: str = "FEDERAL_SCRAPER", *, scope_id: Optional[str] = None) -> None:
     """
     Upserts a scraper dictionary into staging_dataextraction.staging_companies
     and (if decision-maker attributes exist) staging_dataextraction.staging_people.
@@ -27,9 +30,13 @@ def upsert_staging_record(cur, record: Dict[str, Any], source: str = "FEDERAL_SC
     if not record:
         return
 
+    scope_id = scope_id if scope_id is not None else os.getenv("DEX_COLLECTION_SCOPE_ID")
+
     # Extract company identifiers
     company_name = record.get("company_name") or record.get("name")
     comp_id = record.get("company_id") or record.get("id") or f"{source.lower()}_{record.get('cik', '')}"
+    if scope_id is not None and company_name and not (record.get("company_id") or record.get("id") or record.get("cik")):
+        raise ValueError("Scoped acquisition requires a stable source company identifier")
     domain = record.get("domain")
 
     # 1. Ingest Company into staging_companies if company information exists
@@ -86,6 +93,8 @@ def upsert_staging_record(cur, record: Dict[str, Any], source: str = "FEDERAL_SC
                 json.dumps(record),
             ),
         )
+
+        record_membership(cur, scope_id, source, [str(comp_id)])
 
     # 2. Ingest Person into staging_people if person information exists
     full_name = record.get("full_name")
@@ -149,6 +158,8 @@ def bulk_upsert_staging_records(
     cur,
     records: List[Dict[str, Any]],
     source: str = "LOAD_BENCHMARK",
+    *,
+    scope_id: Optional[str] = None,
 ) -> Tuple[int, int]:
     """
     High-throughput bulk upsert into staging_dataextraction.staging_companies
@@ -160,12 +171,15 @@ def bulk_upsert_staging_records(
     if not records:
         return 0, 0
 
+    scope_id = scope_id if scope_id is not None else os.getenv("DEX_COLLECTION_SCOPE_ID")
     company_rows = []
     people_rows = []
 
     for r in records:
         company_name = r.get("company_name") or r.get("name")
         comp_id = r.get("company_id") or r.get("id") or f"{source.lower()}_{r.get('cik', '')}"
+        if scope_id is not None and company_name and not (r.get("company_id") or r.get("id") or r.get("cik")):
+            raise ValueError("Scoped acquisition requires a stable source company identifier")
         domain = r.get("domain")
 
         if company_name:
@@ -257,6 +271,7 @@ def bulk_upsert_staging_records(
             template="(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW())",
             page_size=len(company_rows),
         )
+        record_membership(cur, scope_id, source, (row[0] for row in company_rows))
 
     if people_rows:
         deduped_people = {}

@@ -181,6 +181,8 @@ async def recover_governance_dlq_record_activity(payload: Dict[str, Any]) -> Dic
     """
     _safe_heartbeat({"stage": "dlq_governance_recovery", "org_id": payload.get("org_id")})
     org_id = str(payload.get("org_id") or "")
+    if not org_id:
+        raise ValueError("Original organization identity is required for recovery")
     score = 15
     if payload.get("website"):
         score += 10
@@ -214,7 +216,7 @@ async def recover_governance_dlq_record_activity(payload: Dict[str, Any]) -> Dic
                         score += 10
 
         if score >= 25:
-            return {"org_id": org_id, "outcome": "CERTIFIED", "score": score}
+            return {"org_id": org_id, "outcome": "REPROCESS_REQUIRED", "score": score}
 
         engine = MasterGovernanceEngine()
         qid = engine.quarantine_record(

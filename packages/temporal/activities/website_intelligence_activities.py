@@ -36,6 +36,9 @@ for p in [str(_REPO_ROOT), str(_REPO_ROOT / "packages"), str(_GMAPS_SRC)]:
         sys.path.insert(0, p)
 
 from packages.infrastructure.db_connector import get_connection, release_connection
+from packages.core.exceptions import DatabaseUnavailableError
+from packages.agents.stage_2_enrichment import observed_field_evidence
+from packages.core.logging import get_structured_logger
 from packages.infrastructure.ssrf import is_safe_url
 from packages.scrapers.google_maps.src.gmaps_scraper.website.crawler import SafeWebsiteCrawler, PageResponse
 from packages.scrapers.google_maps.src.gmaps_scraper.website.extractor import WebsiteExtractor
@@ -46,7 +49,7 @@ from packages.enrichment.website.verifier import FieldCrossVerifier
 from packages.enrichment.website.csuite_extractor import CSuiteExtractor
 from packages.scrapers.google_maps.deep_place import regex_contacts
 
-logger = logging.getLogger("dataextraction.activities.website_intelligence")
+logger = get_structured_logger("activities.website_intelligence")
 
 
 def _safe_heartbeat(payload: Any) -> None:
@@ -76,6 +79,7 @@ def _clean_domain(url_or_domain: str) -> Optional[str]:
 async def run_website_candidate_resolution_activity(
     batch_id: str,
     limit: Optional[int] = None,
+    scope_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Extracts and deduplicates website domain candidates from Agent 1 (Registry)
@@ -84,28 +88,33 @@ async def run_website_candidate_resolution_activity(
     _safe_heartbeat({"stage": "resolving_candidates", "batch_id": batch_id})
     conn = get_connection()
     if not conn:
-        logger.error("Database connection unavailable for candidate resolution")
-        return []
+        raise DatabaseUnavailableError("Database unavailable for website candidate resolution")
 
     eff_limit = limit or 50
+    if eff_limit <= 0 or eff_limit > 10000:
+        release_connection(conn)
+        raise ValueError("Website candidate limit outside supported bounded range")
     candidates: List[Dict[str, Any]] = []
     seen_domains: Set[str] = set()
 
     try:
         with conn.cursor() as cur:
             # Gather candidates from staging_companies across both Agent 1 and Agent 2
+            from packages.database.repositories.pipeline_runs import scope_predicate, STAGING_TABLE
+            scope_sql, scope_params = scope_predicate(STAGING_TABLE, scope_id)
             cur.execute(
-                """
+                f"""
                 SELECT id, name, website, phone, email,
                        COALESCE(raw_payload->>'formatted_address', raw_payload->>'address', '') as address,
                        city, state, zip_code, source, raw_payload->>'cid' as cid
                 FROM staging_dataextraction.staging_companies
                 WHERE website IS NOT NULL
                   AND LENGTH(TRIM(website)) > 3
-                ORDER BY updated_at DESC
+                  {scope_sql}
+                ORDER BY updated_at DESC, id
                 LIMIT %s
                 """,
-                (eff_limit * 2,),
+                (*scope_params, eff_limit * 2),
             )
             for (c_id, name, web, phone, email, addr, city, state, zip_code, src, cid) in cur.fetchall():
                 domain = _clean_domain(web)
@@ -129,7 +138,7 @@ async def run_website_candidate_resolution_activity(
                     break
 
             # If more slots available, also check place_details
-            if len(candidates) < eff_limit:
+            if scope_id is None and len(candidates) < eff_limit:
                 cur.execute(
                     """
                     SELECT place_id, name, website, phone, address, city, region, postal_code
@@ -163,7 +172,8 @@ async def run_website_candidate_resolution_activity(
                         break
 
     except Exception as exc:
-        logger.error("Failed querying website candidates: %s", exc)
+        logger.exception("Failed querying website candidates")
+        raise
     finally:
         release_connection(conn)
 
@@ -181,7 +191,6 @@ async def run_website_verification_activity(
     Returns list of verified reachable candidates.
     """
     _safe_heartbeat({"stage": "verifying_domains", "total": len(candidates)})
-    conn = get_connection()
     verified_candidates: List[Dict[str, Any]] = []
     ver_rows = []
 
@@ -200,6 +209,8 @@ async def run_website_verification_activity(
                     c["discovery_method"] = _disc_method
             except Exception as disc_exc:
                 logger.debug("Website discovery fallback skipped for %s: %s", domain, disc_exc)
+        if not domain:
+            continue
         raw_url = raw_url or f"https://{domain}"
         if not raw_url.startswith(("http://", "https://")):
             raw_url = f"https://{domain}"
@@ -245,7 +256,7 @@ async def run_website_verification_activity(
 
         t0 = time.time()
         try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
                 cur_url = raw_url
                 resp = None
                 for _hop in range(4):
@@ -277,7 +288,7 @@ async def run_website_verification_activity(
                 resp_time_ms = int((time.time() - t0) * 1000)
                 http_status = resp.status_code
                 final_url = str(resp.url)
-                is_reachable = (http_status < 400)
+                is_reachable = (200 <= http_status < 300)
                 has_ssl = final_url.startswith("https://")
         except Exception as http_exc:
             error_msg = str(http_exc)[:200]
@@ -296,6 +307,9 @@ async def run_website_verification_activity(
             })
 
     # Persist verification records
+    conn = get_connection() if ver_rows else None
+    if ver_rows and conn is None:
+        raise DatabaseUnavailableError("Database unavailable for website verification")
     if conn and ver_rows:
         try:
             with conn.cursor() as cur:
@@ -322,28 +336,17 @@ async def run_website_verification_activity(
                         verified_at = NOW()
                     """,
                     ver_rows,
+                    template="(" + ", ".join(["%s"] * 14) + ", NOW())",
                 )
 
-                # Propagate verified domain to staging_companies so Agent 3 directly links it in Splink
-                for c in verified_candidates:
-                    cid = c.get("company_id")
-                    dom = c.get("domain")
-                    if cid and dom:
-                        cur.execute(
-                            """
-                            UPDATE staging_dataextraction.staging_companies
-                            SET domain = %s, updated_at = NOW()
-                            WHERE id = %s AND (domain IS NULL OR domain = '')
-                            """,
-                            (dom, cid),
-                        )
             conn.commit()
         except Exception as exc:
             try:
                 conn.rollback()
             except Exception:
                 pass
-            logger.error("Failed saving website verifications: %s", exc)
+            logger.exception("Failed saving website verifications")
+            raise
         finally:
             release_connection(conn)
             conn = None
@@ -366,15 +369,21 @@ async def run_website_crawl_and_enrichment_activity(
     discovers technology stack, and performs field cross-verification without overwriting.
     """
     _safe_heartbeat({"stage": "crawling_enrichment", "total": len(verified_candidates)})
-    conn = get_connection()
+    from packages.discovery.http import BOT_USER_AGENT
 
-    crawler = SafeWebsiteCrawler(max_pages=max_pages, timeout=12.0)
+    async def allowed_page(url: str) -> bool:
+        rules = await get_robots(url)
+        return rules.can_fetch(url, BOT_USER_AGENT)
+
+    crawler = SafeWebsiteCrawler(max_pages=max_pages, timeout=12.0, user_agent=BOT_USER_AGENT,
+                                 allow_url=allowed_page)
     csuite_extractor = CSuiteExtractor()
     field_verifier = FieldCrossVerifier()
     taxonomy_classifier = ServiceTaxonomyClassifier()
 
     stats = {
         "domains_crawled": 0,
+        "domains_failed": 0,
         "domains_robots_blocked": 0,
         "contacts_saved": 0,
         "executives_saved": 0,
@@ -393,15 +402,18 @@ async def run_website_crawl_and_enrichment_activity(
     for idx, c in enumerate(verified_candidates, 1):
         domain = c.get("domain")
         start_url = c.get("final_url") or c.get("website") or f"https://{domain}"
-        place_id = c.get("place_id") or "unknown"
+        place_id = c.get("place_id") or c.get("company_id")
         company_id = c.get("company_id")
+        if not place_id:
+            stats["domains_failed"] += 1
+            continue
 
         _safe_heartbeat({"stage": "crawling", "domain": domain, "index": idx, "total": len(verified_candidates)})
 
         # Enforce robots.txt policy (RFC 9309, fail-closed on 5xx/unreachable) before crawling
         try:
-            robots_checker = get_robots()
-            allowed = await robots_checker.allowed(start_url)
+            robots_checker = await get_robots(start_url)
+            allowed = robots_checker.can_fetch(start_url)
             if not allowed:
                 stats["domains_robots_blocked"] += 1
                 logger.info("Skipping %s: disallowed by robots.txt policy", start_url)
@@ -420,13 +432,15 @@ async def run_website_crawl_and_enrichment_activity(
                 pages_raw[u] = html_content
                 if hasattr(p, "headers") and p.headers:
                     headers_collected.update({str(k): str(v) for k, v in p.headers.items()})
-            stats["domains_crawled"] += 1
         except Exception as exc:
+            stats["domains_failed"] += 1
             logger.warning("Crawl failed for domain %s: %s", domain, exc)
             continue
 
         if not pages_raw:
+            stats["domains_failed"] += 1
             continue
+        stats["domains_crawled"] += 1
 
         # 1. Tech Stack Detection
         tech_list = TechStackDetector.detect(pages_raw, headers=headers_collected)
@@ -456,12 +470,7 @@ async def run_website_crawl_and_enrichment_activity(
 
         # 4. Field Cross-Verification against evidence
         # Gather website evidence for name, phone, email, zip
-        evidence = {
-            "names": [{"value": c.get("name"), "source_url": start_url, "snippet": f"Found on {start_url}"}] if c.get("name") else [],
-            "phones": [{"value": con["value"], "source_url": con.get("source_url"), "snippet": con["value"]} for con in contacts if con["contact_type"] == "phone"],
-            "emails": [{"value": con["value"], "source_url": con.get("source_url"), "snippet": con["value"]} for con in contacts if con["contact_type"] == "email"],
-            "addresses": [{"postal_code": c.get("postal_code"), "source_url": start_url, "snippet": c.get("postal_code")}] if c.get("postal_code") else [],
-        }
+        evidence = observed_field_evidence(contacts)
         f_results = field_verifier.verify_company_fields(domain, c, evidence)
         for fr in f_results:
             field_cross_records.append((
@@ -561,7 +570,10 @@ async def run_website_crawl_and_enrichment_activity(
         except Exception as prof_exc:
             logger.debug("Profile extraction notice for %s: %s", domain, prof_exc)
 
-    # Bulk persist into database
+    # Borrow a connection only for the short persistence transaction.
+    conn = get_connection()
+    if conn is None:
+        raise DatabaseUnavailableError("Database unavailable for website enrichment")
     if conn:
         try:
             with conn.cursor() as cur:
@@ -674,7 +686,8 @@ async def run_website_crawl_and_enrichment_activity(
                 conn.rollback()
             except Exception:
                 pass
-            logger.error("Failed saving website intelligence records: %s", exc)
+            logger.exception("Failed saving website intelligence records")
+            raise
         finally:
             release_connection(conn)
 

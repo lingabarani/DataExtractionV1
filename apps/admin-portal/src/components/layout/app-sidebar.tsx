@@ -208,10 +208,10 @@ export function SidebarContent({
           <div className="px-3 py-3 border-b border-sidebar-border shrink-0">
             <div className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-muted/40 px-3 py-2">
               <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-[11px] font-bold text-primary uppercase">
-                {(workspace?.name ?? "US").slice(0, 2)}
+                {(workspace?.name ?? "—").slice(0, 2)}
               </div>
               <span className="flex-1 truncate text-xs font-medium text-foreground">
-                {workspace?.name ?? "US & Mexico Vault"}
+                {workspace?.name ?? "No verified workspace"}
               </span>
               <ChevronDown className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
             </div>
@@ -278,15 +278,15 @@ export function SidebarContent({
                 aria-label="Account menu"
               >
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary uppercase">
-                  {(user?.name ?? "A").charAt(0)}
+                  {(user?.name ?? "?").charAt(0)}
                 </div>
                 {!collapsed && (
                   <div className="flex-1 min-w-0 text-left">
                     <p className="truncate text-sm font-medium text-foreground">
-                      {user?.name ?? "Admin"}
+                      {user?.name ?? "Not signed in"}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {user?.email ?? "admin@dataextraction.com"}
+                      {user?.email ?? ""}
                     </p>
                   </div>
                 )}

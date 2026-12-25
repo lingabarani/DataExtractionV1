@@ -3,7 +3,7 @@ from collections import deque
 import os
 import re
 import urllib.parse
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 import httpx
 
 from .ssrf import is_safe_url, normalize_url
@@ -51,6 +51,7 @@ class SafeWebsiteCrawler:
         timeout: Optional[float] = None,
         max_response_bytes: Optional[int] = None,
         max_redirects: Optional[int] = None,
+        allow_url: Optional[Callable[[str], Awaitable[bool]]] = None,
     ):
         self.max_pages = max_pages
         self.timeout = timeout if timeout is not None else timeout_seconds
@@ -59,6 +60,7 @@ class SafeWebsiteCrawler:
             "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         )
         self.check_dns = check_dns
+        self.allow_url = allow_url
         self.max_response_bytes = int(
             max_response_bytes if max_response_bytes is not None else DEFAULT_MAX_CRAWL_BYTES
         )
@@ -128,7 +130,8 @@ class SafeWebsiteCrawler:
             headers={"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml"},
             timeout=self.timeout,
             follow_redirects=False,
-            verify=True
+            verify=True,
+            trust_env=False
         )
 
         use_streaming = (
@@ -142,8 +145,12 @@ class SafeWebsiteCrawler:
             while urls_to_visit and len(pages_visited) < self.max_pages:
                 current_url, redirect_depth = urls_to_visit.popleft()
 
-                # Fetch current URL safely via bounded stream (or mocked .get)
+                # Apply policy to every page, including redirects, not just the root.
                 try:
+                    safe_page, _ = is_safe_url(current_url, check_dns=self.check_dns)
+                    if not safe_page or (self.allow_url is not None and not await self.allow_url(current_url)):
+                        continue
+
                     if use_streaming:
                         async with client.stream("GET", current_url) as resp:
                             if resp.is_redirect and "location" in resp.headers:

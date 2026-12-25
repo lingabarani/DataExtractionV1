@@ -14,6 +14,7 @@ from typing import Dict, Optional, Tuple
 from urllib.robotparser import RobotFileParser
 
 from packages.discovery.http import BOT_USER_AGENT, paced_request
+from packages.infrastructure.ssrf import is_safe_url
 
 logger = logging.getLogger("discovery.robots")
 
@@ -44,14 +45,17 @@ async def get_robots(url: str, timeout: float = 4.0) -> RobotsRules:
     if cached and now - cached[0] < _TTL:
         return RobotsRules(cached[1], cached[2])
 
+    safe, _ = is_safe_url(f"{origin}/robots.txt", check_dns=True)
+    if not safe:
+        return RobotsRules(None, True)
     parser: Optional[RobotFileParser] = None
     deny = False
     try:
-        resp = await paced_request("discovery_website_crawl", "GET", f"{origin}/robots.txt", timeout=timeout)
+        resp = await paced_request("discovery_website_crawl", "GET", f"{origin}/robots.txt", timeout=timeout, follow_redirects=False, headers={"User-Agent": BOT_USER_AGENT})
         if resp.status_code == 200:
             parser = RobotFileParser()
             parser.parse(resp.text.splitlines())
-        elif 400 <= resp.status_code < 500:
+        elif 400 <= resp.status_code < 500 and resp.status_code not in (401, 403, 429):
             parser = None
         else:
             deny = True

@@ -1284,6 +1284,7 @@ class PipelineOrchestrator:
         max_tiles_per_region: Optional[int] = None,
         max_pages_per_tile: Optional[int] = None,
         flush_batch_size: int = 250,
+        strict_collection: bool = False,
     ) -> CollectionResult:
         """
         Executes Geographic Tile-Based Scraping for a region and category (Section 3).
@@ -1309,6 +1310,8 @@ class PipelineOrchestrator:
                     category=category,
                 )
             except Exception as ckpt_err:
+                if strict_collection:
+                    raise
                 logger.warning("PG tile checkpoint load failed, falling back to SQLite: %s", ckpt_err)
                 existing_tiles = []
 
@@ -1339,6 +1342,8 @@ class PipelineOrchestrator:
                 try:
                     pg_checkpoint_store.upsert_tiles(tile_dicts, run_id=run_id)
                 except Exception as ckpt_err:
+                    if strict_collection:
+                        raise
                     logger.warning("PG initial tile checkpoint save failed: %s", ckpt_err)
             for t_dict in tile_dicts:
                 async with self._db_lock:
@@ -1413,6 +1418,13 @@ class PipelineOrchestrator:
                     if pending_flush_buffer:
                         batch_to_send = pending_flush_buffer[:]
                         pending_flush_buffer.clear()
+                # A scoped tile may be marked complete only after its records have
+                # been durably written. Serialize flush completion across tile workers.
+                if strict_collection and batch_to_send:
+                    res = on_places_batch(batch_to_send)
+                    if asyncio.iscoroutine(res):
+                        await res
+                    return
             if batch_to_send:
                 res = on_places_batch(batch_to_send)
                 if asyncio.iscoroutine(res):
@@ -1431,6 +1443,8 @@ class PipelineOrchestrator:
                     merged.update(fields)
                     pg_checkpoint_store.upsert_tiles([merged], run_id=run_id)
                 except Exception as ckpt_err:
+                    if strict_collection:
+                        raise
                     logger.debug("PG tile update notice for %s: %s", tile_obj.tile_id, ckpt_err)
 
         async def _process_one_tile(tile: "GeoTile"):
@@ -1790,7 +1804,7 @@ class PipelineOrchestrator:
                     else:
                         new_in_tile += 1
 
-            await _flush_places_buffer(force=False)
+            await _flush_places_buffer(force=strict_collection)
 
             async with totals_lock:
                 tile_new_total += new_in_tile
@@ -1835,6 +1849,8 @@ class PipelineOrchestrator:
                     try:
                         pg_checkpoint_store.upsert_tiles(child_dicts, run_id=run_id)
                     except Exception as ckpt_err:
+                        if strict_collection:
+                            raise
                         logger.debug("PG child tile insert notice: %s", ckpt_err)
                 async with self._db_lock:
                     for c_dict in child_dicts:
@@ -1914,13 +1930,20 @@ class PipelineOrchestrator:
                 except asyncio.CancelledError:
                     raise
                 except Exception as tile_err:
+                    if strict_collection:
+                        raise
                     logger.warning(f"Tile worker error on {tile.tile_id}: {tile_err}")
                 finally:
                     tile_queue.task_done()
 
         while not tile_queue.empty():
             batch_workers = min(tile_concurrency, tile_queue.qsize())
-            await asyncio.gather(*[_tile_worker() for _ in range(batch_workers)])
+            if strict_collection:
+                async with asyncio.TaskGroup() as group:
+                    for _ in range(batch_workers):
+                        group.create_task(_tile_worker())
+            else:
+                await asyncio.gather(*[_tile_worker() for _ in range(batch_workers)])
 
             while not child_tile_queue.empty():
                 tile_queue.put_nowait(child_tile_queue.get_nowait())

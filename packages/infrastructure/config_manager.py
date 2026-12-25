@@ -15,12 +15,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
-logger = logging.getLogger("dataextraction.config")
-if not logger.handlers:
-    _handler = logging.StreamHandler(sys.stdout)
-    _handler.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] [CONFIG] %(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
+from packages.core.exceptions import ConfigurationError
+from packages.core.config import PoolPolicy, SearchPolicy, postgres_url
+from packages.core.logging import get_structured_logger
+
+logger = get_structured_logger("dataextraction.config")
 
 # Load local .env files if present (bottom-up: config dir, packages, and repo root)
 _CURRENT_DIR = Path(__file__).resolve().parent
@@ -30,11 +29,6 @@ _SKIP_DOTENV = os.getenv("DEX_SKIP_DOTENV", "").strip().lower() in ("1", "true",
 for env_path in [_CURRENT_DIR / ".env", _CURRENT_DIR.parent / ".env", _REPO_ROOT / ".env"]:
     if env_path.exists() and not _SKIP_DOTENV:
         load_dotenv(env_path, override=False)
-
-
-class ConfigurationError(Exception):
-    """Raised when critical configuration or production security validations fail."""
-    pass
 
 
 # ── Known Insecure Default Secrets ─────────────────────────────────────────────
@@ -126,13 +120,15 @@ class ConfigManager:
             return self._secrets_cache
 
         except ImportError:
+            if self.is_production or self.environment == "staging":
+                raise ConfigurationError("Required secrets provider is unavailable") from None
             logger.warning("boto3 not installed; skipping AWS Secrets Manager retrieval.")
             self._secrets_cache = {}
             return self._secrets_cache
         except Exception as e:
-            if self.is_production:
-                logger.error("CRITICAL: Failed to load required secrets from AWS Secrets Manager: %s", e)
-                raise ConfigurationError(f"Production AWS Secrets Manager retrieval failed: {e}") from e
+            if self.is_production or self.environment == "staging":
+                logger.error("Required secrets provider failed")
+                raise ConfigurationError("Required secrets provider failed") from None
             logger.warning("Could not retrieve AWS Secrets Manager secrets (%s); falling back to environment.", e)
             self._secrets_cache = {}
             return self._secrets_cache
@@ -336,10 +332,12 @@ class ConfigManager:
             pool_min = min(base_pool, 5)
             pool_max = base_pool + max_overflow
 
-        if pool_min > pool_max:
-            pool_min, pool_max = pool_max, pool_min
+        if not 1 <= port <= 65535:
+            raise ConfigurationError("Invalid PostgreSQL port")
+        if not 1 <= pool_min <= pool_max:
+            raise ConfigurationError("Invalid PostgreSQL pool bounds")
 
-        if self.is_production and db_type == "postgresql":
+        if (self.is_production or self.environment == "staging") and db_type == "postgresql":
             if not password or password in INSECURE_DB_PASSWORDS:
                 raise ConfigurationError(
                     "FATAL: Insecure or default DATABASE_PASSWORD detected in production!"
@@ -373,9 +371,14 @@ class ConfigManager:
             host = cfg["host"]
             port = cfg["port"]
             dbname = cfg["dbname"]
-            auth = f"{user}:{password}@" if password else f"{user}@"
-            return f"postgresql://{auth}{host}:{port}/{dbname}"
+            return postgres_url(host=host, port=port, database=dbname, user=user, password=password)
         return f"sqlite:///output/us/api/{cfg['dbname']}.db"
+
+    def get_pool_policy(self) -> PoolPolicy:
+        return PoolPolicy.load(self.get, development=self.environment in ("development", "dev", "test", "testing"))
+
+    def get_search_policy(self) -> SearchPolicy:
+        return SearchPolicy.load(self.get)
 
     # ── Lakehouse & Object Storage (MinIO / AWS S3) ───────────────────────────
 
@@ -658,6 +661,19 @@ class ConfigManager:
 
     # ── Agent 1: Federal Registry Ingestion Configuration ─────────────────────
 
+    def get_scoped_pipeline_config(self) -> Dict[str, Any]:
+        """Bounded qualification policy, snapshotted into new workflow input."""
+        return {
+            "identity_max_records": int(self.get("DEX_SCOPED_IDENTITY_MAX_RECORDS", 10000)),
+            "identity_max_pairs": int(self.get("DEX_SCOPED_IDENTITY_MAX_PAIRS", 100000)),
+            "identity_memory_limit_mb": int(self.get("DEX_SCOPED_IDENTITY_MEMORY_MB", 512)),
+            "identity_threads": int(self.get("DEX_SCOPED_IDENTITY_THREADS", 2)),
+            "identity_threshold": float(self.get("DEX_SCOPED_IDENTITY_THRESHOLD", 0.70)),
+            "website_candidate_limit": int(self.get("DEX_SCOPED_WEBSITE_CANDIDATE_LIMIT", 250)),
+            "discovery_max_queries": int(self.get("DEX_SCOPED_DISCOVERY_MAX_QUERIES", 3)),
+            "discovery_hits_per_query": int(self.get("DEX_SCOPED_DISCOVERY_HITS_PER_QUERY", 5)),
+        }
+
     def get_registry_config(self) -> Dict[str, Any]:
         """
         Centralized configuration for Agent 1 official registry ingestion.
@@ -686,6 +702,7 @@ class ConfigManager:
         return {
             "enabled_sources": enabled_sources,
             "scraper_timeout_seconds": int(self.get("FEDERAL_SCRAPER_TIMEOUT_SECONDS", 7200)),
+            "subprocess_log_chunks": int(self.get("FEDERAL_SUBPROCESS_LOG_CHUNKS", 128)),
             "heartbeat_interval_seconds": float(
                 self.get(
                     "FEDERAL_SCRAPER_HEARTBEAT_SECONDS",

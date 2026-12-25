@@ -252,10 +252,13 @@ def get_dead_letter_records(
         cur.close()
 
 
-def get_dead_letter_stats(conn) -> Dict[str, Any]:
+def get_dead_letter_stats(conn, *, strict: bool = False) -> Dict[str, Any]:
     """Returns aggregated DLQ metrics and status breakdown."""
     if not conn:
-        return {"total": 0, "pending": 0, "resolved": 0, "discarded": 0, "by_source": []}
+        if strict:
+            from packages.core.exceptions import DatabaseUnavailableError
+            raise DatabaseUnavailableError("Database unavailable for DLQ metrics")
+        return {"total": 0, "pending": 0, "resolved": 0, "discarded": 0, "by_source": [], "status": "UNAVAILABLE"}
 
     cur = conn.cursor()
     try:
@@ -293,16 +296,18 @@ def get_dead_letter_stats(conn) -> Dict[str, Any]:
         by_source_rows = cur.fetchall()
         by_source = {}
         sources_map = {}
+        status_counts = {}
         for src, st, cnt in by_source_rows:
+            status_counts[st] = status_counts.get(st, 0) + cnt
             sources_map[src] = sources_map.get(src, 0) + cnt
             if src not in by_source:
                 by_source[src] = {"source": src, "pending": 0, "resolved": 0, "discarded": 0, "total": 0}
             by_source[src]["total"] += cnt
-            if st.lower() in by_source[src]:
-                by_source[src][st.lower()] += cnt
+            by_source[src][st.lower()] = by_source[src].get(st.lower(), 0) + cnt
 
         stats["by_source"] = list(by_source.values())
         stats["sources"] = sources_map
+        stats["status_counts"] = status_counts
         return stats
     except Exception as e:
         logger.error("Error retrieving DLQ stats: %s", e)
@@ -310,7 +315,9 @@ def get_dead_letter_stats(conn) -> Dict[str, Any]:
             conn.rollback()
         except Exception:
             pass
-        return {"total": 0, "pending": 0, "resolved": 0, "discarded": 0, "by_source": []}
+        if strict:
+            raise
+        return {"total": 0, "pending": 0, "resolved": 0, "discarded": 0, "by_source": [], "status": "UNAVAILABLE"}
     finally:
         cur.close()
 

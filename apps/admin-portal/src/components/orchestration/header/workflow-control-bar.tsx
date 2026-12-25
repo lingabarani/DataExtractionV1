@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 interface WorkflowControlBarProps {
   workflowId: string | null;
-  workflowStatus: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED" | "PAUSED" | "TERMINATED";
+  workflowStatus: "IDLE" | "ACCEPTED" | "RUNNING" | "COMPLETED" | "FAILED" | "PAUSED" | "TERMINATED" | "CANCELLED" | "PARTIAL" | "BLOCKED";
   onStartClick: () => void;
   onSignal: (signal: string) => Promise<void>;
   isSignaling: boolean;
@@ -31,7 +31,7 @@ export function WorkflowControlBar({
 }: WorkflowControlBarProps) {
   const [haltDialogOpen, setHaltDialogOpen] = useState(false);
 
-  const isRunning = workflowStatus === "RUNNING";
+  const isRunning = (workflowStatus === "RUNNING" || workflowStatus === "ACCEPTED");
   const isPaused = workflowStatus === "PAUSED";
   const isFailed = workflowStatus === "FAILED";
   const hasActiveWorkflow = Boolean(workflowId && (isRunning || isPaused || isFailed));

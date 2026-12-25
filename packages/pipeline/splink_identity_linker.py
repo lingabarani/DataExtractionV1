@@ -42,9 +42,9 @@ class SplinkIdentityLinker:
     DuckDB-backed Splink 5.0 probabilistic entity linker.
     """
 
-    def __init__(self, probability_two_random_records_match: float = 0.05):
+    def __init__(self, probability_two_random_records_match: float = 0.05, *, db_api=None):
         self.prob_two_match = probability_two_random_records_match
-        self._db_api = None
+        self._db_api = db_api
 
     @property
     def db_api(self):
@@ -142,8 +142,8 @@ class SplinkIdentityLinker:
 
             if tax_l and tax_r and str(tax_l).replace("-", "").upper() != str(tax_r).replace("-", "").upper():
                 logger.warning(
-                    "Splink match rejected due to statutory ID conflict: %s (%s) vs %s (%s)",
-                    id_l, tax_l, id_r, tax_r
+                    "Splink match rejected due to statutory ID conflict: %s vs %s",
+                    id_l, id_r
                 )
                 continue
 

@@ -26,6 +26,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from packages.temporal.activities.scoped_discovery_activities import discover_scoped_websites_activity
     from packages.temporal.activities.website_intelligence_activities import (
         run_website_candidate_resolution_activity,
         run_website_verification_activity,
@@ -54,10 +55,7 @@ class Agent8WebsiteIntelligenceWorkflow:
 
     @staticmethod
     def _safe_now() -> datetime:
-        try:
-            return workflow.now()
-        except Exception:
-            return datetime.now(timezone.utc)
+        return workflow.now()
 
     @workflow.signal
     def pause(self) -> None:
@@ -81,7 +79,7 @@ class Agent8WebsiteIntelligenceWorkflow:
             "workflow_id": workflow.info().workflow_id,
             "status": self._status,
             "paused": self._paused,
-            "cancelled_domains": list(self._cancelled_domains),
+            "cancelled_domains": sorted(self._cancelled_domains),
             "results": self._results,
         }
 
@@ -98,11 +96,23 @@ class Agent8WebsiteIntelligenceWorkflow:
 
         await workflow.wait_condition(lambda: not self._paused)
 
+        if config.get("scope_id"):
+            try:
+                discovery = await workflow.execute_activity(
+                    discover_scoped_websites_activity,
+                    args=[config["scope_id"], candidate_limit, config["discovery_max_queries"], config["discovery_hits_per_query"]],
+                    task_queue=TASK_QUEUE, start_to_close_timeout=timedelta(hours=2),
+                    heartbeat_timeout=timedelta(minutes=5), retry_policy=WEBSITE_INTELLIGENCE_RETRY_POLICY,
+                )
+                self._results["scoped_discovery"] = discovery
+            except Exception:
+                self._results["scoped_discovery"] = {"status": "FAILED", "reason": "Discovery activity exhausted retries"}
+
         # ── Step 1: Candidate Domain Resolution ──────────────────────────────
         try:
             candidates: List[Dict[str, Any]] = await workflow.execute_activity(
                 run_website_candidate_resolution_activity,
-                args=[wf_id, candidate_limit],
+                args=[wf_id, candidate_limit, config["scope_id"]] if config.get("scope_id") else [wf_id, candidate_limit],
                 task_queue=TASK_QUEUE,
                 start_to_close_timeout=timedelta(minutes=15),
                 retry_policy=WEBSITE_INTELLIGENCE_RETRY_POLICY,
@@ -113,7 +123,7 @@ class Agent8WebsiteIntelligenceWorkflow:
             self._status = "FAILED"
             return {
                 "status": "FAILED",
-                "error": f"Candidate resolution failed: {exc}",
+                "error": "Candidate resolution failed",
                 "domains_verified": 0,
                 "domains_crawled": 0,
                 "executives_found": 0,
@@ -127,7 +137,8 @@ class Agent8WebsiteIntelligenceWorkflow:
         ]
 
         if not active_candidates:
-            self._status = "SKIPPED"
+            discovery_status = self._results.get("scoped_discovery", {}).get("status")
+            self._status = "PARTIAL" if discovery_status and discovery_status != "SKIPPED" else "SKIPPED"
             return {
                 "status": "SKIPPED",
                 "reason": "No active website candidates found",
@@ -135,6 +146,7 @@ class Agent8WebsiteIntelligenceWorkflow:
                 "domains_crawled": 0,
                 "executives_found": 0,
                 "duration_seconds": 0.0,
+                "results": self._results,
             }
 
         await workflow.wait_condition(lambda: not self._paused)
@@ -154,6 +166,7 @@ class Agent8WebsiteIntelligenceWorkflow:
             workflow.logger.error("[Agent 8] Verification step failed: %s", exc)
             verified_candidates = []
             self._results["domains_verified"] = 0
+            self._results["verification_failed"] = True
 
         await workflow.wait_condition(lambda: not self._paused)
 
@@ -172,10 +185,18 @@ class Agent8WebsiteIntelligenceWorkflow:
                 self._results["enrichment"] = enrichment_stats
             except Exception as exc:
                 workflow.logger.error("[Agent 8] Crawl and enrichment step failed: %s", exc)
-                self._results["enrichment"] = {"status": "FAILED", "error": str(exc)}
+                self._results["enrichment"] = {"status": "FAILED", "error": "Crawl activity failed"}
 
         duration_seconds = round(max((self._safe_now() - started_at).total_seconds(), 0.0), 2)
-        self._status = "COMPLETED"
+        # Report the real outcome; no new activity commands on existing histories.
+        if self._results.get("enrichment", {}).get("status") == "FAILED" or self._results.get("verification_failed"):
+            self._status = "FAILED"
+        elif enrichment_stats.get("domains_failed", 0) or self._results.get("scoped_discovery", {}).get("status") in ("FAILED", "BLOCKED", "PARTIAL"):
+            self._status = "PARTIAL"
+        elif not verified_candidates or not enrichment_stats.get("domains_crawled", 0):
+            self._status = "NO_ENRICHMENT"
+        else:
+            self._status = "COMPLETED"
 
         return {
             "status": self._status,
